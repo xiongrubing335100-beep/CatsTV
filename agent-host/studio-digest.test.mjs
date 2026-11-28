@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   buildStudioDigest,
+  buildTextHandoffMaterials,
   describeChangesSince,
   isTransientStudioTailMessage,
   nodeState,
@@ -22,6 +23,25 @@ describe('nodeState', () => {
     expect(nodeState(media('a', 'image', 'x', { assetId: 'asset-1' }))).toBe('done');
     expect(nodeState(media('a', 'image', 'x'))).toBe('empty');
   });
+});
+
+test('the same bounded text brief has the original, linked evidence and local candidates in priority order', () => {
+  const at = (id, x, body) => ({ ...media(id, 'text', id, { content: body }), position: { x, y: 0 }, width: 100, height: 100 });
+  const canvas = { revision: 42, nodes: [
+    at('distant', 2000, 'ignore distant draft'), at('adjacent', 100, 'candidate'), at('linked', 900, 'canon'),
+    at('target', 0, 'current draft'), at('explicit', 4000, 'author instruction'),
+  ], connections: [{ fromNodeId: 'linked', toNodeId: 'target' }] };
+  const { context, references } = buildTextHandoffMaterials(canvas, 'target', ['explicit']);
+  expect(context).toContain('42');
+  expect(context).toContain('current draft');
+  expect(context).toContain('candidate');
+  expect(context.indexOf('author instruction')).toBeLessThan(context.indexOf('canon'));
+  expect(context.indexOf('canon')).toBeLessThan(context.indexOf('candidate'));
+  expect(context).not.toContain('ignore distant draft');
+  expect(references).toContain('author instruction');
+  expect(references).toContain('canon');
+  expect(references).not.toContain('current draft');
+  expect(buildTextHandoffMaterials(canvas, 'missing')).toEqual({ context: '', references: '' });
 });
 
 describe('buildStudioDigest', () => {

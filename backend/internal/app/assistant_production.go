@@ -2,7 +2,6 @@ package app
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"gorm.io/gorm"
@@ -13,14 +12,7 @@ import (
 	localtask "infinite-canvas/backend/internal/task"
 )
 
-type AssistantProductionConfirmation struct {
-	CanvasID     string                        `json:"canvasId"`
-	ProposalID   string                        `json:"proposalId"`
-	Kind         string                        `json:"kind"`
-	NodeIDs      []string                      `json:"nodeIds"`
-	Targets      []operations.GenerationTarget `json:"targets"`
-	ContinuePlan bool                          `json:"continuePlan,omitempty"`
-}
+type AssistantProductionConfirmation = operations.GenerationConfirmation
 
 func (s *Service) ConfirmAssistantProduction(userID, turnID string, input AssistantProductionConfirmation) (any, error) {
 	return s.confirmAssistantProductionWithApprover(userID, turnID, input, "ui")
@@ -45,15 +37,17 @@ func (s *Service) confirmAssistantProductionWithApprover(userID, turnID string, 
 		if err = tx.First(&source, "turn_id = ? AND user_id = ? AND canvas_id = ?", turnID, userID, input.CanvasID).Error; err != nil {
 			return err
 		}
-		expectedTargets := input.Targets
-		if len(expectedTargets) == 0 && source.GenerationAuthorizationJSON != "" {
-			var existing operations.GenerationAuthorization
-			if json.Unmarshal([]byte(source.GenerationAuthorizationJSON), &existing) == nil {
-				if existing.ProposalID != "" && existing.ProposalID != input.ProposalID {
-					return operations.Conflict("production_changed", "这一轮已确认了不同的制作方案", nil)
-				}
-				expectedTargets = existing.Targets
-			}
+		order, err := input.SpecialistOrder(tx, domain, userID, turnID, doc)
+		if err != nil {
+			return err
+		}
+		if order != nil && order.Status == operations.GenerationOrderSubmitted {
+			result = operations.SubmittedOrderResponse(order)
+			return nil
+		}
+		expectedTargets, err := input.ExpectedTargets(source.GenerationAuthorizationJSON, order)
+		if err != nil {
+			return err
 		}
 		ids := input.NodeIDs
 		if len(expectedTargets) > 0 {
@@ -74,6 +68,9 @@ func (s *Service) confirmAssistantProductionWithApprover(userID, turnID string, 
 			return operations.PreconditionFailed("production_revoked", "这次制作授权已停止，请重新确认", nil)
 		}
 		plan := operations.GenerationAuthorization{SourceTurnID: turnID, ProposalID: input.ProposalID, Targets: current}
+		if order != nil {
+			plan.Actor, plan.MediaChecks = order.Actor, order.MediaChecks
+		}
 		encoded, _ := json.Marshal(plan)
 		if source.GenerationAuthorizationJSON != "" && source.GenerationAuthorizationJSON != string(encoded) {
 			var existing operations.GenerationAuthorization
@@ -125,7 +122,7 @@ func (s *Service) confirmAssistantProductionWithApprover(userID, turnID string, 
 }
 
 func productionTaskKey(plan operations.GenerationAuthorization, nodeID string) string {
-	return "proposal:" + plan.ProposalID + ":" + nodeID
+	return operations.ProductionTaskKey(plan.ProposalID, nodeID)
 }
 
 func (s *operationSession) RecordGenerationOrder(userID string, order operations.GenerationOrder) error {
@@ -196,11 +193,24 @@ func (s *operationSession) SubmitAuthorizedGeneration(userID, turnID, canvasID s
 		if !ok || !operations.GenerationTargetEqual(expected, target) {
 			return nil, operations.PreconditionFailed("production_changed", "素材或参数超出已确认的制作方案，请重新确认", nil)
 		}
+		if plan.Actor != nil {
+			task, err := operations.CurrentProductionTask(s.tx, userID, plan.ProposalID, target.NodeID)
+			if err != nil {
+				return nil, err
+			}
+			if task == nil {
+				return nil, operations.PreconditionFailed("generation_dependencies_not_ready", "专员制作由已确认方案按依赖和质检结果自动推进", nil)
+			}
+		}
 	}
 	return s.admitProductionTargets(userID, canvasID, plan, targets)
 }
 
 func (s *operationSession) admitProductionTargets(userID, canvasID string, plan operations.GenerationAuthorization, targets []operations.GenerationTarget) (any, error) {
+	return s.admitProduction(userID, canvasID, plan, targets, "")
+}
+
+func (s *operationSession) admitProduction(userID, canvasID string, plan operations.GenerationAuthorization, targets []operations.GenerationTarget, retryKey string) (map[string]any, error) {
 	raw, err := s.canvas.UserCanvasProject(userID, canvasID)
 	if err != nil {
 		return nil, err
@@ -209,11 +219,7 @@ func (s *operationSession) admitProductionTargets(userID, canvasID string, plan 
 	if err = json.Unmarshal(raw, &doc); err != nil {
 		return nil, err
 	}
-	nodes := map[string]map[string]any{}
-	for _, v := range doc["nodes"].([]any) {
-		n, _ := v.(map[string]any)
-		nodes[fmt.Sprint(n["id"])] = n
-	}
+	nodes := operations.CanvasNodesByID(doc)
 	policy, err := s.service.runtimePolicyWithRepo(s.repo)
 	if err != nil {
 		return nil, err
@@ -232,7 +238,16 @@ func (s *operationSession) admitProductionTargets(userID, canvasID string, plan 
 	changed := false
 	for _, target := range targets {
 		key := productionTaskKey(plan, target.NodeID)
-		existing, err := s.repo.TaskByClientOperation(userID, key)
+		var existing *model.Task
+		if retryKey != "" {
+			key = retryKey
+			existing, err = s.repo.TaskByClientOperation(userID, key)
+		} else {
+			existing, err = operations.CurrentProductionTask(s.tx, userID, plan.ProposalID, target.NodeID)
+			if existing != nil && existing.ClientOperationID != nil {
+				key = *existing.ClientOperationID
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -284,7 +299,9 @@ func (s *operationSession) admitProductionTargets(userID, canvasID string, plan 
 			meta = map[string]any{}
 			nodes[target.NodeID]["metadata"] = meta
 		}
-		if meta["status"] == "loading" || meta["taskStatus"] == "queued" || meta["taskStatus"] == "running" || meta["generationSubmissionState"] == "submitting" {
+		// An explicit retry already verified the exact failed binding in this transaction.
+		// The node's presentation may still show the prior task as loading.
+		if retryKey == "" && (meta["status"] == "loading" || meta["taskStatus"] == "queued" || meta["taskStatus"] == "running" || meta["generationSubmissionState"] == "submitting") {
 			return nil, operations.Conflict("production_node_changed", "素材节点已使用其他任务，请先检查当前结果", nil)
 		}
 		input, err := s.productionTaskInput(userID, target, nodes)
@@ -330,30 +347,12 @@ func (s *operationSession) productionTaskInput(userID string, target operations.
 			input["metadata"].(map[string]any)[key] = value
 		}
 	}
-	for _, id := range target.ReferenceNodeIDs {
-		node := nodes[id]
-		meta, _ := node["metadata"].(map[string]any)
-		if meta["status"] == "loading" || meta["taskStatus"] == "queued" || meta["taskStatus"] == "running" || meta["generationSubmissionState"] == "submitting" {
-			return nil, operations.PreconditionFailed("generation_dependencies_not_ready", "参考素材仍在生成，请等待原任务保存", nil)
-		}
-		key, _ := meta["storageKey"].(string)
-		if !strings.HasPrefix(key, "resource:") {
-			return nil, operations.PreconditionFailed("generation_dependencies_not_ready", "参考素材尚未保存", nil)
-		}
-		resource, err := s.repo.Resource(strings.TrimPrefix(key, "resource:"))
-		if err != nil {
-			return nil, err
-		}
-		if resource.UserID != userID || resource.Status != "ready" {
-			return nil, operations.PreconditionFailed("generation_dependencies_not_ready", "参考素材尚未就绪或不属于当前工作区", nil)
-		}
-		kind := fmt.Sprint(node["type"])
-		field := map[string]string{"image": "referenceImages", "video": "referenceVideos", "audio": "referenceAudios"}[kind]
-		if field == "" {
-			return nil, operations.InvalidArg("unsupported_reference", "本次制作只支持已保存的图片、视频和声音参考")
-		}
-		list, _ := input[field].([]any)
-		input[field] = append(list, map[string]any{"id": id, "storageKey": key, "mimeType": resource.MimeType, "width": resource.Width, "height": resource.Height, "durationMs": resource.DurationMs})
+	refs, err := operations.ProductionReferenceInputs(s, userID, target, nodes)
+	if err != nil {
+		return nil, err
+	}
+	for field, items := range refs {
+		input[field] = items
 	}
 	return input, nil
 }

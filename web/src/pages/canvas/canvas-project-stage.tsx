@@ -64,6 +64,7 @@ export type CanvasProjectStageProps = {
     askSelectedNodes: () => void;
     workbenchChrome?: boolean;
     assistantLauncher?: ReactNode;
+    assistantNodeGeneration?: ReactNode;
 };
 
 export function CanvasProjectStage(props: CanvasProjectStageProps) {
@@ -402,6 +403,7 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                         </CanvasNodeActionContext.Provider>
                     </InfiniteCanvas>
 
+                    {props.assistantNodeGeneration}
                     <CanvasActiveTaskPanel tasks={activeTasks} onCancelTask={generation.cancelCanvasTask} topInset={focusMode ? "var(--space-3)" : "var(--canvas-topbar-offset)"} />
 
                     {focusMode ? (

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { findGoalTextEdit, replacePendingEdit, resolvePendingEdit } from "../src/pages/canvas/canvas-goal-text-edit";
+import { withDeliveryUndoState } from "../src/pages/canvas/canvas-delivery-reviews";
 import type { AssistantTurn } from "../src/services/api/agent-assistant-turn";
 
 const turn: AssistantTurn = {
@@ -49,4 +50,44 @@ test("a queued third edit uses the exact new receipt produced by the preceding r
     expect(resolvePendingEdit([turn, next], "canvas", { ...edit, after: "第二版" }).state).toBe("already_reviewed");
     const unrelated = { ...next, goalTeam: { ...next.goalTeam!, sourceTurnId: undefined } };
     expect(resolvePendingEdit([turn, unrelated], "canvas", edit).state).toBe("stale");
+});
+
+test("saving a corrected draft reopens its rejected manual review without treating it as approved", () => {
+    const original = turn.goalTeam!;
+    const revision = findGoalTextEdit([turn], "canvas", "source", "旧稿")!;
+    const rejected: AssistantTurn = { ...turn, turnId: "rejected", change: null, goalRevision: revision,
+        goalTeam: { ...original, sourceTurnId: turn.turnId, status: "failed",
+            tasks: [{ ...original.tasks[0], status: "failed", output: undefined, manualDraftNeedsReview: true,
+                version: 3, reviewHistory: [{ version: 3, approved: false, feedback: "补上结尾" }] }],
+            nodeBindings: [{ nodeId: "source", taskId: "script", version: 2 }],
+        },
+    };
+    const edit = { sessionId: "one", nodeId: "source", before: "被退回的手改稿", after: "修正结尾", revision };
+    const expected = { ...revision, sourceTurnId: "rejected" };
+    expect(findGoalTextEdit([turn, rejected], "canvas", "source", edit.before)).toEqual(expected);
+    expect(findGoalTextEdit([turn, rejected], "canvas", "copy", edit.before)).toBeNull();
+    expect(resolvePendingEdit([turn, rejected], "canvas", edit)).toEqual({ state: "ready", revision: expected });
+    const interrupted = { ...rejected, goalTeam: { ...rejected.goalTeam!, tasks: [{ ...rejected.goalTeam!.tasks[0],
+        status: "cancelled" as const, reviewHistory: original.tasks[0].reviewHistory,
+    }] } };
+    expect(resolvePendingEdit([turn, interrupted], "canvas", { ...edit, before: "" })).toEqual({ state: "ready", revision: expected });
+});
+
+test("a local undo lets the editor find the restored delivery before history refreshes", () => {
+    const original = turn.goalTeam!;
+    const second: AssistantTurn = { ...turn, turnId: "second", goalTeam: { ...original, sourceTurnId: turn.turnId,
+        nodeBindings: undefined, tasks: [{ ...original.tasks[0], output: "被撤销的稿件", version: 3,
+            reviewHistory: [{ version: 3, approved: true, feedback: "通过" }], deliveryRef: { nodeId: "source", kind: "text", revision: 3 } }],
+    } };
+    const restored = withDeliveryUndoState([turn, second], { second: { undone: true } });
+    expect(findGoalTextEdit(restored, "canvas", "source", "旧稿")?.sourceTurnId).toBe(turn.turnId);
+});
+
+test("hand edits resolve the explicit ref even when another historical node had the same text", () => {
+    const team = turn.goalTeam!;
+    const explicit: AssistantTurn = { ...turn, goalTeam: { ...team, tasks: [{ ...team.tasks[0],
+        deliveryRef: { nodeId: "canonical", kind: "markdown", revision: 2 },
+    }] } };
+    expect(findGoalTextEdit([explicit], "canvas", "canonical", "旧稿")?.editedNode?.nodeId).toBe("canonical");
+    expect(findGoalTextEdit([explicit], "canvas", "source", "旧稿")).toBeNull();
 });

@@ -31,6 +31,7 @@ type agentProxyService interface {
 	assistantContinuationIntentService
 	assistantSkillScriptService
 	assistantReferenceService
+	assistantProductionMediaService
 	ConfirmAssistantProduction(userID, turnID string, input app.AssistantProductionConfirmation) (any, error)
 	ListGenerationOrders(userID, canvasID string) ([]operations.GenerationOrder, error)
 	ApproveGenerationOrder(userID, proposalID, approvedBy string) (any, error)
@@ -264,7 +265,12 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 				for _, value := range turns {
 					if turn, ok := value.(map[string]any); ok {
 						delete(turn, "proposalsInvalidated")
+						delete(turn, "specialistWrites")
 						turnID, _ := turn["turnId"].(string)
+						if err := overlaySpecialistProposals(turn, svc, c.GetString("agentUserId"), strings.TrimSpace(c.Query("canvasId")), turnID); err != nil {
+							failService(c, err)
+							return
+						}
 						outputs, err := svc.AssistantTurnOutputs(c.GetString("agentUserId"), strings.TrimSpace(c.Query("canvasId")), turnID)
 						if err != nil {
 							failService(c, err)
@@ -279,6 +285,9 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 						var pins []skills.Pin
 						if state != nil {
 							turn["proposalsInvalidated"] = state.ContinuationInvalidated
+							if len(state.SpecialistWrites) > 0 {
+								turn["specialistWrites"] = state.SpecialistWrites
+							}
 							turn["undone"] = state.Undone
 							turn["change"] = state.Change
 							turn["permissionMode"] = state.PermissionMode
@@ -349,7 +358,7 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 		if _, allowed := requireOwnedCanvas(c, payload.CanvasID); !allowed {
 			return
 		}
-		if !stopAssistantContinuationsForIntent(c, svc, host, payload.CanvasID, "") {
+		if !stopAssistantContinuationsForIntent(c, svc, host, payload.CanvasID, "", "") {
 			return
 		}
 		hostJSON(c, http.MethodPost, "/sessions", body)
@@ -369,7 +378,7 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 		if _, allowed := requireOwnedCanvas(c, payload.CanvasID); !allowed {
 			return
 		}
-		if !stopAssistantContinuationsForIntent(c, svc, host, payload.CanvasID, "") {
+		if !stopAssistantContinuationsForIntent(c, svc, host, payload.CanvasID, "", "") {
 			return
 		}
 		hostJSON(c, http.MethodPost, "/sessions/activate", body)
@@ -397,7 +406,7 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 		if _, allowed := requireOwnedCanvas(c, canvasID); !allowed {
 			return
 		}
-		if !stopAssistantContinuationsForIntent(c, svc, host, canvasID, sessionID) {
+		if !stopAssistantContinuationsForIntent(c, svc, host, canvasID, sessionID, "") {
 			return
 		}
 		_ = operations.RevokeSessionScriptAllows(svc.Database(), c.GetString("agentUserId"), canvasID, sessionID)

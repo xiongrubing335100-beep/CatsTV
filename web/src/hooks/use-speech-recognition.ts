@@ -71,24 +71,27 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions = {}):
             setError({ code: "unsupported", message: "当前浏览器不支持语音识别，请使用 Chrome 或 Edge" });
             return;
         }
+        setError(null);
         finalTextRef.current = "";
         const recognition = new Constructor();
         recognition.lang = lang;
         recognition.continuous = true;
         recognition.interimResults = false;
         recognition.maxAlternatives = 1;
-        recognition.onstart = () => setError(null);
+        recognition.onstart = () => { if (recognitionRef.current === recognition) setError(null); };
         recognition.onresult = (event) => {
-            let text = finalTextRef.current;
+            if (recognitionRef.current !== recognition) return;
+            const portions: string[] = [];
             for (let i = 0; i < event.results.length; i += 1) {
                 const result = event.results[i];
                 if (result.isFinal && result[0]?.transcript) {
-                    text = [text, result[0].transcript.trim()].filter(Boolean).join(" ");
+                    portions.push(result[0].transcript.trim());
                 }
             }
-            finalTextRef.current = text;
+            finalTextRef.current = portions.filter(Boolean).join(" ");
         };
         recognition.onerror = (event) => {
+            if (recognitionRef.current !== recognition) return;
             if (event.error === "not-allowed" || event.error === "service-not-allowed") {
                 setError({ code: event.error, message: "麦克风权限被拒绝，请在浏览器设置中允许访问麦克风" });
             } else if (event.error === "no-speech") {
@@ -100,6 +103,8 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions = {}):
             }
         };
         recognition.onend = () => {
+            if (recognitionRef.current !== recognition) return;
+            recognitionRef.current = null;
             if (stopTimerRef.current !== null) {
                 window.clearTimeout(stopTimerRef.current);
                 stopTimerRef.current = null;
@@ -109,7 +114,12 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions = {}):
             resolve?.(finalTextRef.current);
         };
         recognitionRef.current = recognition;
-        recognition.start();
+        try {
+            recognition.start();
+        } catch {
+            recognitionRef.current = null;
+            setError({ code: "start-failed", message: "无法启动麦克风" });
+        }
     }, [lang]);
 
     const stop = useCallback((): Promise<string> => {
@@ -124,6 +134,9 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions = {}):
             stopTimerRef.current = window.setTimeout(() => {
                 if (stopResolveRef.current) {
                     stopResolveRef.current = null;
+                    stopTimerRef.current = null;
+                    recognitionRef.current = null;
+                    try { recognition.abort(); } catch { /* 已停止 */ }
                     resolve(finalTextRef.current);
                 }
             }, 1500);
@@ -145,6 +158,7 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions = {}):
             window.clearTimeout(stopTimerRef.current);
             stopTimerRef.current = null;
         }
+        stopResolveRef.current?.("");
         stopResolveRef.current = null;
         const recognition = recognitionRef.current;
         recognitionRef.current = null;

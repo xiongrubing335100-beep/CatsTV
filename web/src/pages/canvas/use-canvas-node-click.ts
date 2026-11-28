@@ -7,6 +7,7 @@ import { emitPluginEvent } from "@/lib/plugins/plugin-events";
 import { getPluginCanvasNodeOwner } from "@/lib/plugins/slot-registry";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import type { CanvasPageUiStoreHook } from "@/stores/canvas/use-canvas-page-ui-store";
+import { canvasNodeDragEndChrome } from "./canvas-pointer-chrome";
 
 type UseCanvasNodeClickOptions = {
     pageUi: CanvasPageUiStoreHook;
@@ -128,14 +129,9 @@ export function useCanvasNodeClick({
                 // 导演台仅通过卡片上的“打开导演台”按钮进入，不属于生成节点。
                 setDialogNodeId(null);
             } else if (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio) {
-                // Media generators own the composer; results from any origin own the media toolbar.
-                if (canOpenCanvasNodePromptPanel(node)) {
-                    setToolbarNodeId(null);
-                    setDialogNodeId(node.id);
-                } else {
-                    setDialogNodeId(null);
-                    setToolbarNodeId(node.id);
-                }
+                const chrome = canvasNodeDragEndChrome(node);
+                setDialogNodeId(chrome.dialogNodeId);
+                setToolbarNodeId(chrome.toolbarNodeId ?? null);
             } else {
                 // 选择参考媒体时保留当前工作流配置面板，避免点击图片后配置“返回/消失”。
                 // 没有工作流配置面板时，媒体节点仍按原逻辑打开自己的面板。

@@ -51,3 +51,28 @@ test("moving a reviewed node keeps its receipt attached to the same text", () =>
     const moved = { ...reviewedTurn("moved", 2, ""), agentMode: undefined, goalTeam: undefined };
     expect(reviewForDelivery(canvasDeliveryReviews([first, moved], "canvas"), "storyboard", "初稿")).toBeDefined();
 });
+
+test("reads the explicitly bound script using its approved row fields and node kind", () => {
+    const output = JSON.stringify({ rows: [{ durationSeconds: 5, plotDescription: "港口起雾", dialogue: "", mustHave: ["灯塔"] }] });
+    const turn = reviewedTurn("first", 1, output);
+    const task = turn.goalTeam!.tasks[0];
+    task.deliveryRef = { nodeId: "script", kind: "script", revision: 1 };
+    const reviews = canvasDeliveryReviews([turn], "canvas");
+    const rows = [{ durationSeconds: 5, plotDescription: "港口起雾", dialogue: "", mustHave: ["灯塔"], id: "shot-1" }];
+    expect(reviewForDelivery(reviews, "script", rows, "script")?.task).toBe(task);
+    expect(reviewForDelivery(reviews, "script", output, "text")).toBeUndefined();
+    expect(reviewForDelivery(reviews, "script", [{ ...rows[0], durationSeconds: 6 }], "script")).toBeUndefined();
+    expect(reviewForDelivery(reviews, "script", [{ ...rows[0], dialogue: "后来手工编辑的台词" }], "script")).toBeUndefined();
+    expect(reviewForDelivery(reviews, "storyboard", output, "text")).toBeUndefined();
+});
+
+test("a later accepted draft written without a current explicit binding cannot use the old receipt", () => {
+    const first = reviewedTurn("first", 1, "重复文字");
+    first.goalTeam!.tasks[0].deliveryRef = { nodeId: "storyboard", kind: "markdown", revision: 1 };
+    const next = reviewedTurn("next", 2, "重复文字");
+    next.goalTeam!.sourceTurnId = "first";
+    next.goalTeam!.tasks[0].deliveryRef = { ...first.goalTeam!.tasks[0].deliveryRef };
+    expect(reviewForDelivery(canvasDeliveryReviews([first, next], "canvas"), "storyboard", "重复文字", "markdown")).toBeUndefined();
+    next.goalTeam!.tasks[0].deliveryRef.revision = 2;
+    expect(reviewForDelivery(canvasDeliveryReviews([first, next], "canvas"), "storyboard", "重复文字", "markdown")?.task.version).toBe(2);
+});

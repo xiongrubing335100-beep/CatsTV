@@ -62,7 +62,7 @@ function renderNodeContent(node: CanvasNodeData, isEditingContent = false) {
 
 describe("text node selection (#429)", () => {
     test("media generators open the generation panel while all media results use tools", () => {
-        const generator = makeCanvasNode("gen-img", CanvasNodeType.Image);
+        const generator = makeCanvasNode("gen-img", CanvasNodeType.Image, { prompt: "海面" });
         const result = makeCanvasNode("res-img", CanvasNodeType.Image, { content: "https://example.com/a.png", status: "success" });
 
         expect(canOpenCanvasNodePromptPanel(generator)).toBe(true);

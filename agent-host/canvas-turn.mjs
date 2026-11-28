@@ -58,6 +58,7 @@ export function resetTurnAccumulator(turn, revisionBefore, turnId = '') {
   turn.writeRequests = [];
   delete turn.studioReadAvailable;
   delete turn.canvasContextChanged;
+  delete turn.goalRender;
   return turn;
 }
 
@@ -89,6 +90,10 @@ export function rebaseOntoWriteChain(turn, canvasId, expectedRevision) {
   const { start, head } = chain;
   if (start <= expectedRevision && expectedRevision < head) return head;
   return expectedRevision;
+}
+
+export function awaitsStandaloneApproval(turn) {
+  return turn.proposals?.some(proposal => !proposal.specialist) || turn.scriptProposals?.some(proposal => proposal?.status === 'pending');
 }
 
 function asStringList(value) {
@@ -143,6 +148,9 @@ export function collectTurnEffects(turn, opID, result, operationId) {
       if (result.nodeId) turn.updatedNodeIds.push(String(result.nodeId));
       pushUpdatedNodeIds(turn, alsoChangedNodeIds(result));
       break;
+    case 'canvas.nodes.align':
+      pushUpdatedNodeIds(turn, asStringList(result.updatedNodeIds));
+      break;
     case 'canvas.node.delete':
     case 'canvas.edge.delete':
       turn.deletedNodeIds=[...new Set([...(turn.deletedNodeIds || []),...asStringList(result.deletedNodeIds)])];
@@ -165,13 +173,14 @@ export function collectTurnEffects(turn, opID, result, operationId) {
       if (result.created && result.edgeId) turn.createdEdgeIds.push(String(result.edgeId));
       break;
     case 'canvas.generation.propose':
-      if (result.proposalId) {
+      if (result.proposalId && !turn.proposals.some(proposal => proposal.proposalId === String(result.proposalId))) {
         turn.proposals.push({ proposalId: String(result.proposalId), kind: String(result.kind || ''),
           nodeIds: asStringList(result.nodeIds), model: String(result.model || ''),
           modelKey: String(result.modelKey || ''), note: String(result.note || ''),
           ...(Array.isArray(result.targets) ? { targets: result.targets } : {}),
           ...(result.estimate ? { estimate: result.estimate } : {}),
           ...(result.production ? { production: result.production } : {}),
+          ...(result.order?.actor ? { specialist: result.order.actor } : {}),
           ...(result.source ? { source: { canvasId: result.source.canvasId,
             canvasRevision: result.source.canvasRevision, modelConfigRevision: result.source.modelConfigRevision } } : {}) });
       }

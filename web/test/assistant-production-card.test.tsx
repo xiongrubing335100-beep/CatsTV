@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CanvasAssistantTurnView } from "@/pages/canvas/canvas-assistant-turn";
 import { assistantProposalProgress, assistantProposalText } from "@/pages/canvas/canvas-assistant-copy";
 import { normalizeAssistantProposal, type AssistantGenerationProposal, type AssistantScriptProposal, type AssistantTurn } from "@/services/api/agent-assistant";
@@ -11,6 +12,64 @@ const proposal: AssistantGenerationProposal = {
         {nodeId:"speech",title:"中文旁白",kind:"audio",modelKey:"custom::speech",prompt:"把春天带回家。",parameters:{audioVoice:"female-tianmei",audioSpeed:"1",audioFormat:"mp3"},referenceNodeIds:[]},
     ],estimate:{amount:0,priced:0,unknown:2,text:"预计费用：暂无价格，按所选渠道实际计费"}},source:{canvasId:"canvas",canvasRevision:1,modelConfigRevision:1},
 };
+test("a specialist's retried image reads the saved result of its submitted proposal", () => {
+    const image = { ...proposal, status: "submitted" as const,
+        specialist: { taskId: "image-task", role: "visual" as const, revision: 1, dependencyVersions: {} },
+        production: { targets: [proposal.production!.targets[0]] } };
+    const turn: AssistantTurn = { turnId: "image-turn", userText: "做图片", selectedNodeIds: [], reply: "", toolCalls: [], change: null,
+        error: null, cancelled: false, createdAt: "2026-11-27", proposals: [image] };
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(["assistant-production-status", "canvas", turn.turnId], { proposals: [{ proposalId: image.proposalId,
+        targets: [{ nodeId: "frame", kind: "image", taskId: "replacement", bindingState: "ready",
+            outcome: { phase: "ready", regenerate: "blocked", reason: "ready" } }] }] });
+    const html = renderToStaticMarkup(<QueryClientProvider client={queryClient}>
+        <CanvasAssistantTurnView turn={turn} canvasId="canvas" handledProposals={new Set()} nodes={[]}
+            proposalFeedback={{ [image.proposalId]: "正在按已确认方案制作，素材保存后会自动继续。" }}
+            onLocate={() => {}} onUndo={() => {}} onRunProposal={() => {}} onDismissProposal={() => {}} />
+    </QueryClientProvider>);
+    expect(html).toContain(">已完成<");
+    expect(html).not.toContain("已开始生成");
+    expect(html).not.toContain("正在按已确认方案制作");
+});
+test("reloaded Super Agent production shows the saved audio and genuine new decisions without repeating automatic progress", () => {
+    const audio = { ...proposal, proposalId: "saved-audio", kind: "audio" as const, nodeIds: ["speech"], status: "submitted" as const,
+        specialist: { taskId: "voice", role: "sound" as const, revision: 1, dependencyVersions: {} },
+        production: { targets: [proposal.production!.targets[1]] } };
+    const image = { ...proposal, proposalId: "pending-image", status: "pending" as const,
+        production: { targets: [proposal.production!.targets[0]] } };
+    const stale = "音频卡已准备，等待确认生成。";
+    const source: AssistantTurn = { turnId: "audio-source", userText: "为这张卡配音", selectedNodeIds: ["speech"], agentMode: "super",
+        reply: "", toolCalls: [], change: null, error: null, cancelled: false, createdAt: "2026-11-27", proposals: [audio] };
+    const automatic: AssistantTurn = { ...source, turnId: "automatic-audio", continuationId: "saved-media-receipt", reply: stale, proposals: [] };
+    const decision: AssistantTurn = { ...automatic, turnId: "automatic-next", reply: `${stale}\n<user_action>片尾要保留环境声吗？</user_action>`, proposals: [image] };
+    const direct: AssistantTurn = { ...source, turnId: "direct-answer", reply: "旁白定稿已经交付。", proposals: [] };
+    const client = new QueryClient();
+    client.setQueryData(["assistant-production-status", "canvas", source.turnId], { proposals: [{ proposalId: audio.proposalId,
+        targets: [{ nodeId: "speech", kind: "audio", taskId: "saved-voice", bindingState: "ready",
+            outcome: { phase: "ready", regenerate: "blocked", reason: "ready" } }] }] });
+    const html = renderToStaticMarkup(<QueryClientProvider client={client}>
+        {[source, automatic, decision, direct].map(turn => <CanvasAssistantTurnView key={turn.turnId} turn={turn}
+            separateDispatch canvasId="canvas" handledProposals={new Set()} nodes={[]}
+            onLocate={() => {}} onUndo={() => {}} onRunProposal={() => {}} onDismissProposal={() => {}} />)}
+    </QueryClientProvider>);
+    expect(html).toContain(">已完成<");
+    expect(html).not.toContain(stale);
+    expect(html).not.toContain("确认生成音频");
+    expect(html).toContain("确认生成图片");
+    expect(html).toContain("片尾要保留环境声吗？");
+    expect(html).toContain("旁白定稿已经交付。");
+});
+test("a generation confirmation is only offered for an order still awaiting approval", () => {
+    const image = { ...proposal, production: { targets: [proposal.production!.targets[0]] } };
+    const render = (status: AssistantGenerationProposal["status"]) => {
+        const turn: AssistantTurn = { turnId: "image-order", userText: "做图片", selectedNodeIds: ["frame"], agentMode: "super",
+            reply: "", toolCalls: [], change: null, error: null, cancelled: false, createdAt: "2026-11-27", proposals: [{ ...image, status }] };
+        return renderToStaticMarkup(<CanvasAssistantTurnView turn={turn} separateDispatch handledProposals={new Set()} nodes={[]}
+            onLocate={() => {}} onUndo={() => {}} onRunProposal={() => {}} onDismissProposal={() => {}} />);
+    };
+    expect(render("pending")).toContain("确认生成图片");
+    for (const status of ["approved", "submitted", "rejected"] as const) expect(render(status)).not.toContain("确认生成图片");
+});
 test("confirmation shows the paid text, voice, aspect ratio and quantity",()=>{
     const text=assistantProposalText(proposal);
     for(const expected of ["晨光洒进花店","把春天带回家。","female-tianmei","9:16","1 个","预计费用","重新计费"]) expect(text).toContain(expected);
@@ -439,7 +498,7 @@ test("production proposal tolerates legacy null referenceNodeIds and parameters 
     expect(normalized.production?.targets[0]?.parameters).toEqual({});
 
     const text = assistantProposalText(legacyProposal);
-    expect(text).toContain("整片制作方案：1 张图片、0 段视频、0 段配音");
+    expect(text).toContain("图片生成方案");
     expect(text).toContain("橘猫侦探定妆图 · dola-seedream-5-0-flash-260915 · 1 个");
     expect(text).toContain("赛博雨夜橘猫侦探");
 
@@ -469,5 +528,5 @@ test("production proposal tolerates legacy null referenceNodeIds and parameters 
         />,
     );
     expect(html).toContain("橘猫侦探定妆图");
-    expect(html).toContain("确认并制作整片");
+    expect(html).toContain("确认生成图片");
 });

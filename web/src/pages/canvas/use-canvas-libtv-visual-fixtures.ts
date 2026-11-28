@@ -215,32 +215,33 @@ export function useCanvasLibTvVisualFixtures({
 
     useEffect(() => {
         if (!projectLoaded || readOnly || searchParams.get("fixture") !== "libtv-generating") return;
-        if (fixtureAppliedRef.current === projectId || nodes.some((node) => node.metadata?.fixture === "libtv-generating")) return;
+        if (fixtureAppliedRef.current === projectId) return;
         fixtureAppliedRef.current = projectId;
-        const fixtureNodes = createLibTvGeneratingFixture();
-        const nextNodes = [...nodesRef.current, ...fixtureNodes];
-        nodesRef.current = nextNodes;
-        setNodes(nextNodes);
+        const existing = nodesRef.current.filter(node => node.metadata?.fixture === "libtv-generating");
+        const fixtureNodes = existing.length ? existing : createLibTvGeneratingFixture();
+        if (!existing.length) {
+            const nextNodes = [...nodesRef.current, ...fixtureNodes];
+            nodesRef.current = nextNodes;
+            setNodes(nextNodes);
+        }
         focusFixtureOnNarrowViewport(fixtureNodes);
-        void saveCanvasProject();
         // Local runtime normally converts stale loading snapshots to an error
         // immediately after a refresh. The fixture intentionally re-enters the
         // running state after that guard so the visual contract can be audited
         // without pretending a real backend task exists.
-        window.setTimeout(() => {
+        const timer = window.setTimeout(() => {
+            const taskCreatedAt = new Date().toISOString();
             setNodes((current) => current.map((node) => node.metadata?.fixture === "libtv-generating" ? {
                 ...node,
                 metadata: {
                     ...node.metadata,
                     status: "loading",
-                    taskId: node.metadata.taskId || "libtv-fixture-task-42",
-                    taskCreatedAt: node.metadata.taskCreatedAt || new Date(0).toISOString(),
+                    taskCreatedAt,
                     taskStatus: "running",
-                    taskProgress: 42,
-                    taskStage: "正在生成画面",
                     errorDetails: undefined,
                 },
             } : node));
         }, 260);
-    }, [focusFixtureOnNarrowViewport, nodes, nodesRef, projectId, projectLoaded, readOnly, saveCanvasProject, searchParams, setNodes]);
+        return () => window.clearTimeout(timer);
+    }, [focusFixtureOnNarrowViewport, nodesRef, projectId, projectLoaded, readOnly, searchParams, setNodes]);
 }

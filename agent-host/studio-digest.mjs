@@ -269,6 +269,53 @@ function storyboardRows(node) {
   return Array.isArray(rows) ? rows : [];
 }
 
+export function buildTextHandoffMaterials(canvas, targetId, explicitIds = []) {
+  const nodes = canvas?.nodes ?? [];
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const target = byId.get(targetId);
+  if (!target || !['text', 'markdown'].includes(target.type)) return { context: '', references: '' };
+  const eligible = node => node && !node.deletedAt && !node.hidden && ['text', 'markdown', 'script'].includes(node.type);
+  const used = new Set([targetId]);
+  const body = node => node.type === 'script'
+    ? storyboardRows(node).slice(0, 5).map(row => row.plotDescription).filter(Boolean).join('；')
+    : String(node.metadata?.content || node.metadata?.composerContent || '');
+  const row = (node, limit) => {
+    const text = body(node);
+    const excerpt = text.length > limit ? `${text.slice(0, limit)}…` : text;
+    return `${node.id}「${clip(node.title, 48)}」 ${excerpt || '（空白）'}`;
+  };
+  const take = (ids, max) => {
+    const found = [];
+    for (const id of ids) {
+      const node = byId.get(id);
+      if (used.has(id) || !eligible(node) || !body(node).trim()) continue;
+      used.add(id);
+      found.push(row(node, 340));
+      if (found.length === max) break;
+    }
+    return found;
+  };
+  const explicit = take(explicitIds, 4);
+  const linked = take((canvas.connections ?? []).flatMap(edge =>
+    edge.toNodeId === targetId ? [edge.fromNodeId] : edge.fromNodeId === targetId ? [edge.toNodeId] : []), 3);
+  const point = node => node.position ?? node;
+  const origin = point(target);
+  const distance = node => Math.hypot(point(node).x - origin.x, point(node).y - origin.y);
+  const nearby = take(nodes.filter(node => eligible(node) && node.parentId === target.parentId && distance(node) <= 520)
+    .sort((a, b) => distance(a) - distance(b)).map(node => node.id), 2);
+  const references = [
+    explicit.length ? `用户明确引用：\n${explicit.join('\n')}` : '',
+    linked.length ? `已连线参考：\n${linked.join('\n')}` : '',
+    nearby.length ? `附近候选（未经确认，仅供判断）：\n${nearby.join('\n')}` : '',
+  ].filter(Boolean).join('\n');
+  const context = [
+    `原卡资料（画布版本 ${canvas.revision}，长文用 canvas_get 读取完整版本）`,
+    row(target, 1200),
+    references,
+  ].filter(Boolean).join('\n');
+  return { context, references };
+}
+
 export function buildStudioDigest(canvas, { maxBytes = 3600, selectedNodeIds = [] } = {}) {
   const nodes = Array.isArray(canvas?.nodes) ? canvas.nodes : [];
   const connections = Array.isArray(canvas?.connections) ? canvas.connections : [];

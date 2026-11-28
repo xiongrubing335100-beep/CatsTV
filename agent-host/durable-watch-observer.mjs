@@ -6,6 +6,8 @@ import { turnChange } from './canvas-turn.mjs';
 import { publicPlan } from './plan.mjs';
 import { supplementContent } from './durable-extensions.mjs';
 import { settleGoalTeam } from './goal-team-tool.mjs';
+import { pendingCanvasDeliveries } from './goal-delivery.mjs';
+import { pendingGoalProposalHandoff } from './goal-media.mjs';
 import {
   durableCompletion,
   durableReasoningSegments,
@@ -131,19 +133,29 @@ export function createDurableTurnLifecycle({
     const completion = preparationError
       ? { reply: replyText, cancelled: false, error: preparationError.message, errorReason: preparationError.reason }
       : durableCompletion(settled, assistant, entry.budget?.failure, active.stopped, replyText);
+    const team = active.goalTeam;
+    const awaitsMedia = team?.awaitingApproval || (team?.awaitingMedia &&
+      (team.mediaObserved || entry.turn.proposals.some(proposal => proposal.specialist)));
     if (active.agentMode === 'super' && !completion.cancelled && !completion.error) {
-      if (active.goalTeam && active.goalTeam.status !== 'completed') {
+      const pending = pendingCanvasDeliveries(active);
+      if (pending.length) {
+        completion.errorReason = 'goal_delivery_incomplete';
+        completion.error = `以下已验收稿仍缺当前稿次的画布绑定：${pending.map(task => task.title).join('、')}。`;
+        completion.reply = completion.error;
+      } else if (pendingGoalProposalHandoff(active, entry.turn.proposals).length) {
+        completion.errorReason = 'goal_media_proposal_incomplete';
+        completion.error = '本轮没有取得目标媒体的待确认生成单回执。';
+        completion.reply = completion.error;
+      } else if (team && team.status !== 'completed' && !awaitsMedia) {
         completion.errorReason = 'goal_team_incomplete';
         completion.error = '本目标仍有未通过自检的任务，请查看对应专员的反馈。';
-      } else if (!active.goalTeam) {
-        completion.reply = [completion.reply, '本轮尚未派发专员任务，目标尚未验收。'].filter(Boolean).join('\n\n');
       }
     }
     const planView = entry.turn.plan || active.plan || null;
     // 思考是权威值：即使为空也要写进终态和历史，界面才能区分「没有思考」与「字段缺失」并清掉旧内容。
     const reasoning = durableReasoningSegments(turnEntries);
     return { ...publicDurableTurn(active), ...completion, reasoning,
-      ...(active.goalTeam ? { goalTeam: settleGoalTeam(active.goalTeam, completion.cancelled) } : {}),
+      ...(active.goalTeam ? { goalTeam: settleGoalTeam(active.goalTeam, completion.cancelled, awaitsMedia && !completion.error) } : {}),
       toolCalls: [...entry.log], change: turnChange(entry.turn), proposals: [...entry.turn.proposals],
       scriptProposals: [...(entry.turn.scriptProposals || [])],
       ...(planView ? { plan: planView } : {}),

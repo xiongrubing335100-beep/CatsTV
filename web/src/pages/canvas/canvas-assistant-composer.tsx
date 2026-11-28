@@ -24,6 +24,7 @@ type Props = {
     disabledReason?: string;
     references: CanvasResourceReference[];
     selectedCount: number;
+    selectionLabel?: string;
     selectionAttached: boolean;
     onDetachSelection: () => void;
     modelBusy?: boolean;
@@ -52,6 +53,7 @@ export function CanvasAssistantComposer({
     disabledReason,
     references,
     selectedCount,
+    selectionLabel,
     selectionAttached,
     onDetachSelection,
     modelBusy,
@@ -79,7 +81,7 @@ export function CanvasAssistantComposer({
             <input ref={fileInput} type="file" accept="image/*,video/*,audio/*" multiple hidden aria-label="添加参考素材文件" onChange={event => { onFiles?.([...event.target.files || []]); event.target.value = ""; }} />
             {!streaming && selectionAttached && selectedCount > 0 ? <div className="canvas-assistant-chips">
                     <span className="canvas-assistant-chip">
-                        已选 {selectedCount} 个节点
+                        {selectionLabel ?? `已选 ${selectedCount} 个节点`}
                         <button type="button" aria-label="这条消息不带已选节点" onClick={onDetachSelection}>
                             <X className="size-3" />
                         </button>

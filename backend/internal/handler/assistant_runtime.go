@@ -17,11 +17,13 @@ type assistantRuntimeRouteService interface {
 	RegisterAssistantNativeSource(ctx context.Context, userID, currentTurnID, originTurnID, sessionID string, source operations.MediaSource) error
 	RevalidateAssistantNativeSource(ctx context.Context, userID, currentTurnID, originTurnID, sessionID string, source operations.MediaSource) (any, error)
 	BeginAssistantTurn(userID, canvasID, turnID string, input app.AssistantTurnInput) (int64, error)
+	AssistantGoalRenderQuality(context.Context, string, string, operations.GoalRenderQualityInput) (operations.ProductionTargetStatus, error)
 }
 
 // Runtime lifecycle is a host capability, never a model-discoverable operation.
 func registerAssistantRuntimeRoutes(r gin.IRouter, svc assistantRuntimeRouteService) {
 	registerAssistantRuntimeSkillContextRoutes(r, svc)
+	registerAssistantGoalRenderQuality(r, svc)
 	handle := func(c *gin.Context) {
 		if !isLoopbackRequest(c.Request) || !isAssistantHostRequest(c, svc) {
 			fail(c, http.StatusForbidden, app.Forbidden("仅内置助手宿主可以恢复或结束任务"))
@@ -43,6 +45,12 @@ func registerAssistantRuntimeRoutes(r gin.IRouter, svc assistantRuntimeRouteServ
 				return
 			}
 			state.Open = false
+		} else if c.Query("includeUndoneTurns") == "1" {
+			state.UndoneTurnIDs, err = svc.AssistantTurns().UndoneTurnIDs(user.ID, state.CanvasID)
+			if err != nil {
+				failService(c, err)
+				return
+			}
 		}
 		ok(c, state)
 	}

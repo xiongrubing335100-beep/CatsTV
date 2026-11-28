@@ -24,7 +24,7 @@ func AssistantContinuationSubmitter(svc assistantTurnFinalizer, host *assistantr
 	return func(ctx context.Context, row assistantturns.ContinuationView) error {
 		body, err := json.Marshal(map[string]any{
 			"canvasId": row.CanvasID, "sessionId": row.SessionID,
-			"continuationId": row.ID, "turnId": row.TurnID,
+			"continuationId": row.ID, "turnId": row.TurnID, "sourceTurnId": row.SourceTurnID,
 			"requestId": row.RequestID, "revisionBefore": row.RevisionBefore,
 			"permissionMode": row.PermissionMode, "message": row.Message,
 			"selectedNodeIds": row.SelectedNodeIDs,

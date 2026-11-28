@@ -403,6 +403,10 @@
         },
         "note": {
           "type": "string"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 1
         }
       },
       "required": [

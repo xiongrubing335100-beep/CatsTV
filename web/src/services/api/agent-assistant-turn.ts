@@ -1,5 +1,5 @@
-import type { GoalRevision, GoalTeam } from "./assistant-goal-team";
-import type { AgentChatReference, AgentToolCall, AssistantAttachment, AssistantGenerationProposal, AssistantPermissionMode, AssistantPlan, AssistantReasoningSegment, AssistantScriptProposal, AssistantSkillSelection, AssistantSupplementInput, AssistantTurnChange } from "./agent-assistant";
+import type { GoalRevision, GoalTeam, SpecialistWrite } from "./assistant-goal-team";
+import type { AgentChatReference, AgentChatRequest, AgentToolCall, AssistantAttachment, AssistantGenerationProposal, AssistantPermissionMode, AssistantPlan, AssistantReasoningSegment, AssistantScriptProposal, AssistantSkillSelection, AssistantSupplementInput, AssistantTurnChange } from "./agent-assistant";
 
 export type AgentTurnEnd = {
     /** Backend projection of the source turn's durable intent fence. */
@@ -11,8 +11,10 @@ export type AgentTurnEnd = {
     /** 宿主本回合实际使用的会话；旧 JSONL 会话首次发消息会交接给新的 Durable 会话，界面据此更新。 */
     sessionId?: string;
     agentMode?: "super";
+    nodeHandoff?: AgentChatRequest["nodeHandoff"];
     goalTeam?: GoalTeam;
     goalRevision?: GoalRevision;
+    specialistWrites?: SpecialistWrite[];
     permissionMode?: AssistantPermissionMode;
     reply: string;
     toolCalls: AgentToolCall[];
@@ -39,8 +41,10 @@ export type AssistantTurn = {
     turnId: string;
     continuationId?: string;
     agentMode?: "super";
+    nodeHandoff?: AgentChatRequest["nodeHandoff"];
     goalTeam?: GoalTeam;
     goalRevision?: GoalRevision;
+    specialistWrites?: SpecialistWrite[];
     permissionMode?: AssistantPermissionMode;
     userText: string;
     selectedNodeIds: string[];
@@ -109,7 +113,7 @@ export type AgentLifecycleEvent = {
 };
 
 export type StreamHandlers = {
-    onSession?: (sessionId: string) => void;
+    onSession?: (sessionId: string, turnId?: string) => void;
     onDelta?: (delta: string) => void;
     onText?: (text: string) => void;
     /** 整段替换本回合的思考片段；宿主每次给的都是当前完整状态。 */

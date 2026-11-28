@@ -350,9 +350,27 @@ func (s *Service) ListContinuations(userID, canvasID, sessionID string) ([]Conti
 	return views, nil
 }
 
+type ContinuationPreparation func(*gorm.DB, *model.AssistantContinuation) (bool, error)
+
 // Claim allocates the business turn once, in the same transaction as the receipt.
 // Retries forward this exact turn/request pair into the existing Durable owner.
-func (s *Service) ClaimContinuation(userID, id string, prepare func(*gorm.DB, *model.AssistantContinuation) (bool, error)) (*ContinuationView, error) {
+func (s *Service) ClaimContinuation(userID, id string, observe func(*model.AssistantContinuation) (ContinuationPreparation, error)) (*ContinuationView, error) {
+	var prepare ContinuationPreparation
+	if observe != nil {
+		var pending model.AssistantContinuation
+		result := s.store.DB().Where("id = ? AND user_id = ? AND state = ?", id, userID, "waiting").Find(&pending)
+		if result.Error != nil {
+			return nil, result.Error
+		}
+		if result.RowsAffected == 1 {
+			var err error
+			// Take file observations before starting the claim transaction.
+			prepare, err = observe(&pending)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	var row model.AssistantContinuation
 	waiting := false
 	var stopped error
@@ -475,8 +493,11 @@ func (s *Service) cancelContinuations(tx *gorm.DB, userID, canvasID, sessionID, 
 	if sourceTurnID != "" {
 		sources = sources.Where("turn_id = ?", sourceTurnID)
 	}
-	if len(exceptSource) > 0 && exceptSource[0] != "" {
-		sources = sources.Where("turn_id <> ?", exceptSource[0])
+	preserved := uniqueSorted(exceptSource)
+	if len(preserved) > 0 {
+		continuationTurns := tx.Model(&model.AssistantContinuation{}).Select("turn_id").
+			Where("user_id = ? AND canvas_id = ? AND source_turn_id IN ?", userID, canvasID, preserved)
+		sources = sources.Where("turn_id NOT IN ?", preserved).Where("turn_id NOT IN (?)", continuationTurns)
 	}
 	if err := sources.Update("continuation_invalidated", true).Error; err != nil {
 		return err
@@ -491,6 +512,9 @@ func (s *Service) cancelContinuations(tx *gorm.DB, userID, canvasID, sessionID, 
 	}
 	if sourceTurnID != "" {
 		query = query.Where("source_turn_id = ?", sourceTurnID)
+	}
+	if len(preserved) > 0 {
+		query = query.Where("source_turn_id NOT IN ?", preserved)
 	}
 	var rows []model.AssistantContinuation
 	if err := query.Find(&rows).Error; err != nil {

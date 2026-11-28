@@ -29,6 +29,8 @@ type AssistantScope struct {
 	ProjectReference func(kind, id string) error // Go-only DB resolver, never model supplied.
 }
 
+func (s *AssistantScope) CurrentCanvasID() string { return s.CanvasID }
+
 // Visible uses the same operation policy published to the official Pi host.
 func (s *AssistantScope) Visible(op *operations.Op) bool {
 	if s == nil {

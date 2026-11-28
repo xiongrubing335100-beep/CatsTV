@@ -1,7 +1,6 @@
 import { Modal } from "antd";
-import { Tooltip } from "@/components/ui/base/tooltip";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { ChevronDown, Link2, Maximize2, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, Maximize2, SlidersHorizontal, X } from "lucide-react";
 
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { modelOptionName, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
@@ -10,7 +9,6 @@ import { PROMPT_EDITOR_VIEWPORT_MARGIN } from "@/lib/canvas/canvas-prompt-editor
 import { canvasThemes } from "@/lib/canvas-theme";
 import { declaredOrOmniVideoCapability, hasDeclaredModelCapability, isBeefTVModelRoute, resolveVideoOperation } from "@/lib/model-selection";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
-import { CanvasPromptFontControl } from "./canvas-prompt-font-control";
 import { DEFAULT_PROMPT_FONT_SIZE, useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
 import { isNodeRegenerateBlocked } from "@/lib/task-outcome";
 import { CanvasPresetPicker, type CanvasPromptPreset } from "./canvas-preset-picker";
@@ -28,7 +26,6 @@ import type { CanvasReferenceAction } from "@/lib/canvas/canvas-reference-issues
 import { VideoReferenceModeSwitch } from "./canvas-node-reference-shelf";
 import { CanvasNodePromptFooterControls, useCanvasNodeGenerationPreview } from "./canvas-node-prompt-panel-controls";
 import {
-    CanvasNodePromptAudioStrip,
     CanvasNodePromptComposerHeader,
     CanvasNodePromptEditorSection,
     CanvasNodePromptVideoToolsSection,
@@ -249,6 +246,7 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
         setCaretRequest(null);
         promptSelectionRef.current = null;
         setCanvasNodePromptSelection(node.id, null);
+        setPresetOpen(false);
         setExpandedPromptOpen(false);
         setExpandedPresetOpen(false);
         setExpandedModalSize(null);
@@ -326,9 +324,8 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
         }
     };
 
-    const renderComposerHeader = (expanded: boolean) => (
+    const expandedComposerHeader = (
         <CanvasNodePromptComposerHeader
-            expanded={expanded}
             node={node}
             mode={mode}
             config={config}
@@ -341,25 +338,25 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
             videoModeState={videoModeState}
             promptActionEntries={promptActionEntries}
             canOptimizePrompt={canOptimizePrompt}
-            canExpandPrompt={canExpandPrompt}
             onNodeMouseDown={onNodeMouseDown}
             onConfigChange={onConfigChange}
             onSelectVideoReferenceMode={handleSelectVideoReferenceMode}
             onUpdatePrompt={updatePrompt}
             onOpenOptimizer={() => setPromptOptimizerOpen(true)}
-            onExpandPrompt={() => setExpandedPromptOpen(true)}
-            onClose={onClose}
         />
     );
 
     const renderComposerControls = (expanded: boolean) => (
         <CanvasNodePromptFooterControls
+            key={node.id}
             expanded={expanded}
             simpleMode={simpleMode}
             mode={mode}
             node={node}
             globalConfig={globalConfig}
             preview={preview}
+            presetOpen={expanded ? expandedPresetOpen : presetOpen}
+            onClosePreset={() => (expanded ? setExpandedPresetOpen : setPresetOpen)(false)}
             presetControl={
                 <CanvasPresetPicker
                     mode={mode}
@@ -397,6 +394,10 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
             fill={fill}
             bounds={expanded ? expandedPromptBounds : promptBounds}
             height={expanded ? expandedComposerHeight : composerHeight}
+            editorActions={expanded ? undefined : <>
+                {canExpandPrompt ? <button type="button" className="canvas-node-composer-header-action grid size-7 place-items-center rounded-md" onClick={() => setExpandedPromptOpen(true)} aria-label="放大编辑提示词" title="放大编辑提示词"><Maximize2 className="size-3" aria-hidden="true" /></button> : null}
+                {onClose ? <button type="button" className="canvas-node-composer-header-action grid size-7 place-items-center rounded-md" onClick={onClose} aria-label="关闭创作面板" title="关闭创作面板"><X className="size-3.5" aria-hidden="true" /></button> : null}
+            </>}
             fontSize={expanded ? expandedFontSize : promptFontSize}
             node={node}
             mode={mode}
@@ -435,18 +436,6 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
         />
     );
 
-    const renderVideoToolStrip = () => (
-        mode === "audio" ? (
-            <CanvasNodePromptAudioStrip
-                canAutoMention={canAutoMention}
-                autoLinkEnabled={autoLinkEnabled}
-                onAutoMention={() => updatePrompt(autoMentionedPrompt)}
-                onAutoLinkEnabledChange={setAutoLinkEnabled}
-                accent={monochromeAccent}
-            />
-        ) : null
-    );
-
     return (
         <CanvasPromptOptimizerDrawer
             open={promptOptimizerOpen}
@@ -462,38 +451,17 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
             onApply={(nextPrompt) => updatePrompt(nextPrompt)}
         >
             <div
-                className="canvas-node-composer canvas-node-composer--libtv canvas-node-composer-type"
+                className="canvas-node-composer canvas-node-composer--compact canvas-node-composer-type"
                 style={composerSurfaceStyle}
                 onMouseDown={(event) => event.stopPropagation()}
                 onPointerDown={(event) => event.stopPropagation()}
                 onWheel={(event) => event.stopPropagation()}
             >
-                {renderComposerHeader(false)}
-
-                {renderVideoToolStrip()}
-
-                <div className="canvas-node-composer-prompt-tools">
-                    {videoModeState ? (
-                        <div className="mr-auto flex min-w-0 items-center">
-                            <VideoReferenceModeSwitch state={videoModeState} theme={theme} onSelectMode={handleSelectVideoReferenceMode} onChange={(patch) => onConfigChange(node.id, patch)} />
-                        </div>
-                    ) : null}
-                    <Tooltip title={pickConnectActive ? "正在点选连线引用（点击画布节点自动连线并插入 @引用，按 Esc 退出）" : "点选连线引用（或按住 Option/Alt 点击画布节点）"}>
-                        <button
-                            type="button"
-                            aria-pressed={pickConnectActive}
-                            aria-label="点选连线引用"
-                            className="canvas-node-composer-header-action inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5"
-                            style={pickConnectActive ? { background: monochromeAccent, color: theme.canvas.background } : undefined}
-                            onClick={() => togglePickConnectTargetNodeId(node.id)}
-                        >
-                            <Link2 className="size-3" />
-                            <span className="font-medium">点选连线</span>
-                        </button>
-                    </Tooltip>
-                    <CanvasPromptFontControl />
-                    {canExpandPrompt ? <button type="button" className="canvas-node-composer-header-action grid size-6 place-items-center rounded-md" onClick={() => setExpandedPromptOpen(true)} aria-label="放大编辑提示词" title="放大编辑提示词"><Maximize2 className="size-3" /></button> : null}
-                </div>
+                {videoModeState ? (
+                    <div className="mb-1 flex min-w-0 items-center">
+                        <VideoReferenceModeSwitch state={videoModeState} theme={theme} onSelectMode={handleSelectVideoReferenceMode} onChange={(patch) => onConfigChange(node.id, patch)} />
+                    </div>
+                ) : null}
 
                 {renderPromptEditor(false)}
 
@@ -544,7 +512,7 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
                     {expandedPromptOpen || expandedModalRendered ? (
                         <div ref={expandedModalRef} className="canvas-node-composer-type relative flex min-h-0 flex-col" style={{ ...composerTokens, color: theme.node.text, maxHeight: `calc(100dvh - ${PROMPT_EDITOR_VIEWPORT_MARGIN}px)`, ...(expandedModalSize ? { height: expandedModalSize.height } : null) }}>
                             <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">
-                                <div className="shrink-0 pr-8">{renderComposerHeader(true)}</div>
+                                <div className="shrink-0 pr-8">{expandedComposerHeader}</div>
                                 {renderPromptEditor(true, Boolean(expandedModalSize))}
                                 {hasVideoPromptTools ? (
                                     <div className="canvas-node-composer-parameters shrink-0">

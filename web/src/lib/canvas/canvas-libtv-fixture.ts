@@ -374,27 +374,18 @@ export function createLibTvEmptyTextFixture(): CanvasNodeData[] {
 // 仅用于本地任务状态视觉回归：模拟真实生成任务已提交、仍在处理中。
 // 不会进入默认项目，只有 ?fixture=libtv-generating 时才注入。
 export function createLibTvGeneratingFixture(): CanvasNodeData[] {
-    const image = createCanvasNode(CanvasNodeType.Image, { x: 80, y: 40 }, {
-        status: "loading",
-        workflowKind: "shot",
-        workflowTitle: "生成中｜雨夜车站",
-    });
-    image.title = "生成中｜雨夜车站";
-    image.width = 480;
-    image.height = 270;
-    image.metadata = {
-        ...image.metadata,
-        fixture: "libtv-generating",
-        // Keep a deterministic task identity so the loading card exposes the
-        // same detail/cancel affordances as a real in-flight LibTV task.
-        taskId: "libtv-fixture-task-42",
-        taskCreatedAt: new Date(0).toISOString(),
-        taskStatus: "running",
-        taskProgress: 42,
-        taskStage: "正在生成画面",
-        taskProvider: "Lib Image 2.5 Pro",
-    };
-    return [image];
+    const taskCreatedAt = new Date().toISOString();
+    return [
+        { type: CanvasNodeType.Image, title: "图片 · 模拟生成", x: 0, y: 0, width: 420, height: 420, taskId: "libtv-fixture-task-42", taskProgress: 42, taskStage: "正在生成画面" },
+        { type: CanvasNodeType.Video, title: "视频 · 模拟生成", x: 472, y: 0, width: 720, height: 405, taskId: "libtv-fixture-generating-video", taskProgress: 28, taskStage: "正在生成视频" },
+        { type: CanvasNodeType.Audio, title: "音频 · 模拟生成", x: 0, y: 485, width: 320, height: 320, taskId: "libtv-fixture-generating-audio", taskStage: "正在生成音频" },
+        { type: CanvasNodeType.Text, title: "文本 · 模拟生成", x: 472, y: 485, width: 350, height: 320, taskId: "libtv-fixture-generating-text", taskStage: "正在生成文本" },
+    ].map(({ type, title, x, y, width, height, taskId, taskProgress, taskStage }) => ({
+        ...createCanvasNode(type, { x, y }, {
+            fixture: "libtv-generating", status: "loading", taskId, taskCreatedAt, taskStatus: "running", taskProgress, taskStage,
+        }),
+        title, position: { x, y }, width, height,
+    }));
 }
 
 function fixtureImage(color: string, label: string) {

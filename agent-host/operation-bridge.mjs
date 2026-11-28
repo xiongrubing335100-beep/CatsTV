@@ -24,6 +24,7 @@ const REBASABLE_WRITES = new Set([
   CANVAS_NODE_UPDATE,
   'canvas.node.configure',
   'canvas.node.move',
+  'canvas.nodes.align',
   'canvas.script.rows.append',
   'canvas.script.row.update',
   'canvas.script.row.remove',
@@ -120,7 +121,15 @@ export function createOperationBridge({
   nativePartStore,
 }) {
   const descriptors = new Map();
+  const canvasWrites = new Map();
   const resolvedOpsPipe = String(opsPipe || '').trim();
+
+  async function serializeCanvasWrite(canvasId, execute) {
+    const pending = (canvasWrites.get(canvasId) || Promise.resolve()).catch(() => {}).then(execute);
+    canvasWrites.set(canvasId, pending);
+    try { return await pending; }
+    finally { if (canvasWrites.get(canvasId) === pending) canvasWrites.delete(canvasId); }
+  }
 
   async function opsRequest(method, apiPath, body, signal, turnId) {
     const timeoutMs = apiPath === '/ops/skill.script.run' ? SKILL_SCRIPT_REQUEST_TIMEOUT_MS : apiPath.startsWith('/ops/media.') ? 95000 : 30000;
@@ -156,34 +165,53 @@ export function createOperationBridge({
     return descriptors.size;
   }
 
-  function buildTools(canvasId, log, generation, turn, identityPrefix) {
+  function buildTools(canvasId, log, generation, turn, identityPrefix, { specialist, toolNames, onReceipt, intentEpoch, preserveNodeId, beforeCanvasWrite } = {}) {
     const mode = generation.permissionMode || 'canvas';
-    const tools = [...descriptors.entries()].filter(([,d]) =>
+    const tools = [...descriptors.entries()].filter(([name,d]) =>
       d.id !== 'skill.get' &&
+      (specialist || !d.specialistOnly) &&
+      (!specialist || toolNames?.includes(name)) &&
       Array.isArray(d.assistantModes) &&
-      d.assistantModes.includes(mode)
+      d.assistantModes.includes(mode) &&
+      (mode !== 'read-only' || !specialist || !canvasMutation(d))
     ).map(([toolName, descriptor]) => ({
       name: toolName,
       label: descriptor.id,
       readOnly: descriptor.readOnly === true,
       replay: descriptor.replay === 'safe' ? 'safe' : 'unsafe',
       description: descriptor.summary + canvasWriteViewDescription(descriptor.id),
-      parameters: scopedSchema(descriptor.params, mode !== 'canvas' || descriptor.id === 'canvas.get', descriptor.id),
+      parameters: scopedSchema(descriptor.params, !specialist && (mode !== 'canvas' || descriptor.id === 'canvas.get'), descriptor.id),
       ...(descriptor.readOnly ? {} : { executionMode: 'sequential' }),
       execute: async (toolCallId, args, signal, api = {}) => {
-        try { assertToolGeneration(generation, descriptor, signal, turn); }
+        const assertCurrent = () => {
+          assertToolGeneration(generation, descriptor, signal, turn);
+          if (specialist && canvasMutation(descriptor)) {
+            if (generation.intentEpoch !== intentEpoch) throw new Error('turn_intent_changed: 任务派出后收到了新的要求，请重新派工');
+            if (preserveNodeId && (args?.nodeId === preserveNodeId || args?.nodeIds?.includes(preserveNodeId))) {
+              throw new Error('当前回合只复检用户手工保存的节点，请保留该节点。');
+            }
+          }
+        };
+        let reviewedRevision;
+        try {
+          assertCurrent();
+          if (beforeCanvasWrite && canvasMutation(descriptor)) reviewedRevision = await beforeCanvasWrite(descriptor.id, args, signal, specialist);
+        }
         catch (error) {
           log.push({ toolCallId: toolCallId || null, tool: descriptor.id, args: args || {}, isError: true, error: error.message });
           throw error;
         }
         const budget = turnBudgetContext.getStore();
-        const step = spendToolStep(budget);
+        // The specialist loop counts every attempted call, including names
+        // and arguments that Pi refuses before reaching the bridge.
+        const step = spendToolStep(specialist ? undefined : budget);
         if (!step.allowed) {
           if (budget) budget.failure = step;
           log.push({ toolCallId: toolCallId || null, tool: descriptor.id, args: args || {}, isError: true, error: step.message });
           throw budgetError(step);
         }
         const params = { ...(args || {}) };
+        if (reviewedRevision !== undefined) params.expectedRevision = reviewedRevision;
         const readView = descriptor.id === 'canvas.get' ? params.readView : undefined;
         if (descriptor.id === 'canvas.get') delete params.readView;
         let skillFileOffset;
@@ -212,17 +240,17 @@ export function createOperationBridge({
             delete params.projectId;
           }
         } else if (Object.hasOwn(descriptor.params?.properties || {}, 'canvasId')) {
-          if ((generation.permissionMode || 'canvas') === 'canvas' && descriptor.id !== 'canvas.get' && params.canvasId !== undefined && params.canvasId !== canvasId) {
+          if ((specialist || ((generation.permissionMode || 'canvas') === 'canvas' && descriptor.id !== 'canvas.get')) && params.canvasId !== undefined && params.canvasId !== canvasId) {
             throw new Error(`scope_denied: 画布参数与当前会话不一致（${params.canvasId} ≠ ${canvasId}）`);
           }
           if (params.canvasId === undefined) params.canvasId = canvasId;
         }
         let opId = '';
-        if (!descriptor.readOnly) {
+        if (!descriptor.readOnly || (specialist && canvasMutation(descriptor))) {
           if (!toolCallId) {
             throw new Error(`missing_tool_call_id: ${descriptor.id} 写入缺少工具调用标识，已拒绝以免重复写入`);
           }
-          opId = toolOperationId(identityPrefix, toolCallId);
+          opId = specialist ? toolCallId : toolOperationId(identityPrefix, toolCallId);
           if (descriptor.id === 'canvas.task.bind') {
             // Binding has one durable identity shared with automatic task delivery.
             // Normalize the default too, so a replay uses the same payload hash.
@@ -235,7 +263,7 @@ export function createOperationBridge({
             opId = `attach-node:${params.taskId}:${params.nodeId}:${params.outputIndex}`;
           }
         }
-        let rebasedFrom;
+        let rebasedFrom, writeRequest;
         const chainWrite = REBASABLE_WRITES.has(descriptor.id) && typeof params.canvasId === 'string' && Number.isSafeInteger(params.expectedRevision);
         if (chainWrite) {
           turn.writeRequests ||= [];
@@ -244,7 +272,15 @@ export function createOperationBridge({
             throw new Error('operation_id_reused_with_different_payload: 工具调用标识对应的操作已经改变');
           }
           const rebased = prior ? prior.sentRevision : rebaseOntoWriteChain(turn, params.canvasId, params.expectedRevision);
-          if (!prior) turn.writeRequests.push({ opId, opID: descriptor.id, canvasId: params.canvasId, expectedRevision: params.expectedRevision, sentRevision: rebased });
+          if (specialist && !prior && rebased !== params.expectedRevision) {
+            const nodeIds = params.nodeIds || [params.nodeId];
+            const overlap = turn.writeRequests.some(item => item.canvasId === params.canvasId &&
+              item.positionRevision > params.expectedRevision && item.positionRevision <= rebased &&
+              item.positionNodeIds.some(id => nodeIds.includes(id)));
+            if (overlap) throw new Error('specialist_position_changed: 目标或对齐基准已被本轮移动，请读取最新位置后再决定');
+          }
+          writeRequest = prior || { opId, opID: descriptor.id, canvasId: params.canvasId, expectedRevision: params.expectedRevision, sentRevision: rebased };
+          if (!prior) turn.writeRequests.push(writeRequest);
           if (rebased !== params.expectedRevision) {
             rebasedFrom = params.expectedRevision;
             params.expectedRevision = rebased;
@@ -257,8 +293,17 @@ export function createOperationBridge({
           // Persist the first wire revision before Go can commit. A resumed
           // tool must reuse that revision, even after this turn's chain advances.
           if (chainWrite && generation.persistEffects) await generation.persistEffects();
-          assertToolGeneration(generation, descriptor, signal, turn);
-          let data = await opsRequest('POST', `/ops/${descriptor.id}`, { opId, params }, signal, turn.turnId);
+          assertCurrent();
+          const request = () => opsRequest('POST', `/ops/${descriptor.id}`, { opId, params, ...(specialist ? { specialist } : {}) }, signal, turn.turnId);
+          let data;
+          try { data = await request(); }
+          catch (error) {
+            // A dropped response can follow a successful Go transaction. Keep
+            // the queue and recover through the same operation receipt.
+            if (!specialist || !opId || error.reason) throw error;
+            assertCurrent();
+            data = await request();
+          }
           if (descriptor.id === 'skill.file' && typeof data?.result?.content === 'string') {
             const paged = renderSkillPage(data.result.content, {
               pagination: data.result.pagination,
@@ -310,9 +355,15 @@ export function createOperationBridge({
           if (descriptor.id !== 'canvas.task.bind' || !data?.replayed) {
             collectTurnEffects(turn, descriptor.id, data?.result, opId);
           }
-          if (descriptor.id === 'canvas.nodes.create' || descriptor.id === 'canvas.node.update') {
-            await generation.recordGoalTextWrite?.(descriptor.id, params, data?.result);
+          if (writeRequest && data?.result?.revision > writeRequest.sentRevision) {
+            const changed = descriptor.id === 'canvas.node.move' ? [data.result.nodeId] : data.result.updatedNodeIds;
+            if (['canvas.node.move', 'canvas.nodes.align'].includes(descriptor.id) && changed?.length) {
+              writeRequest.positionRevision = data.result.revision;
+              writeRequest.positionNodeIds = changed.filter(id => typeof id === 'string');
+            }
           }
+          if (specialist && opId) await generation.persistEffects?.();
+          onReceipt?.(descriptor.id, data?.result);
           const converted = mediaToolResult(descriptor.id === 'canvas.get' ? canvasReadView(data, readView) : canvasWriteView(data, descriptor.id, params), descriptor.id, { ...mediaModel, originTurnId:turn.turnId,
             ...(generation.durable ? {nativePartStore} : {}) });
           const evidence = mediaEvidence(data?.result, descriptor.id);
@@ -338,8 +389,15 @@ export function createOperationBridge({
           throw error;
         }
       },
-    }));
-    const delivery = timelineDeliveryTool(tools);
+    })).map(tool => {
+      if (!canvasMutation(descriptors.get(tool.name))) return tool;
+      const { execute } = tool;
+      return { ...tool, execute: (callId, args, signal, api) => {
+        const target = specialist || typeof args?.canvasId !== 'string' ? canvasId : args.canvasId;
+        return serializeCanvasWrite(target, () => execute(callId, args, signal, api));
+      } };
+    });
+    const delivery = specialist ? undefined : timelineDeliveryTool(tools);
     return delivery ? [...tools, delivery] : tools;
   }
 
@@ -357,6 +415,7 @@ export function scopedSchema(params, allowReferencedCanvasRead = false, descript
   if (clone.properties) {
     if (!allowReferencedCanvasRead) delete clone.properties.canvasId;
     delete clone.properties.operationId;
+    if (descriptorId === 'canvas.generation.propose') delete clone.properties.expectedRevision;
   }
   if (Array.isArray(clone.required)) clone.required = clone.required.filter((name) => name !== 'canvasId' && name !== 'operationId');
   if (descriptorId === CANVAS_NODE_UPDATE) projectCanvasNodeUpdateSchema(clone);

@@ -32,6 +32,21 @@ cd agent-host
 bun eval/run-eval.mjs --model fake
 ```
 
+### Super Agent P4 真实模型验收
+
+这套入口运行官方宿主、Go 与隔离画布，覆盖十三个中文场景。通用目标包含对话答复、只读核对画布和整理客服工单，按实际回答与画布状态验收。报告分开记录自动检查和待人工评阅，QA 误报与漏报只统计有独立人工标签且取得实际结论的稿件。手工稿标签位于 `eval/labels/`。报告只写入场景标识、状态、聚合指标和计量覆盖。媒体场景核对一条 5 秒待确认的文生视频计划，缺少实际生成与回填证据时保留待核实。
+
+```bash
+cd backend
+BEEFTV_SUPER_AGENT_EVAL=1 \
+BEEFTV_SUPER_AGENT_EVAL_URL=http://127.0.0.1:18617/v1 \
+BEEFTV_SUPER_AGENT_EVAL_MODEL=your-local-model \
+BEEFTV_SUPER_AGENT_EVAL_FREE_LOCAL=1 \
+go test ./internal/handler -run '^TestSuperAgentLocalEvaluation$' -count=1 -timeout=25m -v
+```
+
+可通过 `BEEFTV_SUPER_AGENT_EVAL_SCENARIO` 选择逗号分隔的场景，`BEEFTV_SUPER_AGENT_EVAL_RUNS` 设置重复轮数，`BEEFTV_SUPER_AGENT_EVAL_MAX_REQUESTS` 设置本轮总请求数。免费本地评测可将 `BEEFTV_AGENT_CONTEXT_WINDOW` 设为本地服务实际分配的上下文容量，默认值为 16384。默认报告输出到仓库的 `.local/super-agent-p4`。使用远程 OpenAI 兼容渠道时，移除免费开关，在环境中配置模型凭据、`BEEFTV_SUPER_AGENT_EVAL_BUDGET_CNY` 及现有每百万 Token 单价。计量沿用请求返回后的预算阈值。当单次请求使累计费用达到或超过阈值，后续请求会停止。计量缺失也会停止付费评测。
+
 ### 指定单场景与自定义输出目录
 ```bash
 cd agent-host

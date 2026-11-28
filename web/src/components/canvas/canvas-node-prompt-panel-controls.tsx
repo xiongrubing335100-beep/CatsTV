@@ -1,6 +1,6 @@
 import { Button, InputNumber } from "antd";
-import { useMemo, type CSSProperties, type ReactNode } from "react";
-import { ArrowUp, LoaderCircle } from "lucide-react";
+import { useId, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { ArrowUp, Ellipsis, Link2, LoaderCircle } from "lucide-react";
 
 import { GenerationCostLabel, useGenerationCostEstimateState } from "@/components/generation/generation-cost-badge";
 import { ModelPicker } from "@/components/model-picker";
@@ -28,6 +28,7 @@ import { CanvasH3Controls, CanvasH3UnsupportedFrames } from "./canvas-h3-control
 import { CanvasImageSettingsPopover } from "./canvas-image-settings-popover";
 import { resolveCanvasNodeGenerationPreview } from "./canvas-node-generation";
 import { ReferenceToolsPopover } from "./canvas-node-reference-shelf";
+import { CanvasPromptFontControl } from "./canvas-prompt-font-control";
 import { CanvasVideoSettingsPopover } from "./canvas-video-settings-popover";
 
 export type CanvasNodeGenerationPanelPreview = {
@@ -169,6 +170,7 @@ export function CanvasNodePromptFooterControls({
     globalConfig,
     preview,
     presetControl,
+    presetOpen,
     activeReferenceCount,
     canAutoMention,
     autoLinkEnabled,
@@ -182,6 +184,7 @@ export function CanvasNodePromptFooterControls({
     onAutoMention,
     onAutoLinkEnabledChange,
     onTogglePickConnect,
+    onClosePreset,
     onConfigChange,
     onImageSettingsOpenChange,
     onSubmit,
@@ -193,6 +196,7 @@ export function CanvasNodePromptFooterControls({
     globalConfig: AiConfig;
     preview: CanvasNodeGenerationPanelPreview;
     presetControl: ReactNode;
+    presetOpen: boolean;
     activeReferenceCount: number;
     canAutoMention: boolean;
     autoLinkEnabled: boolean;
@@ -206,11 +210,15 @@ export function CanvasNodePromptFooterControls({
     onAutoMention: () => void;
     onAutoLinkEnabledChange: (enabled: boolean) => void;
     onTogglePickConnect: () => void;
+    onClosePreset: () => void;
     onConfigChange: (nodeId: string, patch: Partial<CanvasNodeMetadata>) => void;
     onImageSettingsOpenChange?: (open: boolean) => void;
     onSubmit: () => void;
 }) {
     const rememberImageSettings = useCreationPreferencesStore((state) => state.rememberImageSettings);
+    const toolsId = useId();
+    const [toolsOpen, setToolsOpen] = useState(false);
+    const showTools = toolsOpen || presetOpen;
     const { config, requirements, availableModels, resolvedRequirements, costDisplay, isSubmitDisabled } = preview;
     const monochromeAccent = theme.node.activeStroke;
     const actionLabel = isRunning ? "生成中" : "生成";
@@ -346,84 +354,122 @@ export function CanvasNodePromptFooterControls({
 
     const actions = (
         <div className="canvas-node-composer-actions ml-auto flex min-w-0 items-center gap-1">
-            {presetControl}
-            <ReferenceToolsPopover
-                canAutoMention={canAutoMention}
-                autoLinkEnabled={autoLinkEnabled}
-                onAutoMention={onAutoMention}
-                onAutoLinkEnabledChange={onAutoLinkEnabledChange}
-                pickConnectActive={pickConnectActive}
-                onTogglePickConnect={onTogglePickConnect}
-                accent={monochromeAccent}
-                compact={simpleMode || !expanded}
-                label={autoLinkLabel}
-            />
-            {!simpleMode && (mode === "image" || mode === "video") ? (
-                <CanvasCameraControlPopover
-                    cameraControl={node.metadata?.cameraControl}
-                    onCameraControlChange={(cameraControl) => onConfigChange(node.id, { cameraControl })}
-                    theme={theme}
-                    compact={!expanded}
-                    label={mode === "video" ? "运镜" : undefined}
-                />
+            {!expanded ? (
+                <Tooltip title={pickConnectActive ? "点击画布节点引用，按 Esc 退出" : "点选连线引用"}>
+                    <button
+                        type="button"
+                        aria-pressed={pickConnectActive}
+                        aria-label="点选连线引用"
+                        className="canvas-node-composer-header-action grid size-7 shrink-0 place-items-center rounded-md"
+                        style={pickConnectActive ? { background: monochromeAccent, color: theme.canvas.background } : undefined}
+                        onClick={onTogglePickConnect}
+                    >
+                        <Link2 className="size-3.5" aria-hidden="true" />
+                    </button>
+                </Tooltip>
             ) : null}
+            <button
+                type="button"
+                className="canvas-node-composer-header-action grid size-7 shrink-0 place-items-center rounded-md"
+                aria-label="更多工具"
+                aria-expanded={showTools}
+                aria-controls={toolsId}
+                title="更多工具"
+                onClick={() => {
+                    if (presetOpen) onClosePreset();
+                    setToolsOpen(!showTools);
+                }}
+            >
+                <Ellipsis className="size-4" aria-hidden="true" />
+            </button>
             {settingsControl}
             {submitControl}
         </div>
     );
 
-    if (simpleMode) {
-        return (
-            <div className="canvas-node-composer-footer">
-                <span className="min-w-0 truncate px-2" style={{ color: theme.node.muted }}>
-                    {activeReferenceCount ? `已连接 ${activeReferenceCount} 个素材` : "将使用默认模型与参数"}
-                </span>
-                {actions}
-            </div>
-        );
-    }
+    const tools = (
+        <div id={toolsId} hidden={!showTools} className="canvas-node-composer-extra-tools" role="group" aria-label="提示词工具">
+            {showTools ? (
+                <>
+                    {presetControl}
+                    <ReferenceToolsPopover
+                        canAutoMention={canAutoMention}
+                        autoLinkEnabled={autoLinkEnabled}
+                        onAutoMention={onAutoMention}
+                        onAutoLinkEnabledChange={onAutoLinkEnabledChange}
+                        pickConnectActive={pickConnectActive}
+                        onTogglePickConnect={onTogglePickConnect}
+                        accent={monochromeAccent}
+                        compact={simpleMode || !expanded}
+                        label={autoLinkLabel}
+                    />
+                    {!simpleMode && (mode === "image" || mode === "video") ? (
+                        <CanvasCameraControlPopover
+                            cameraControl={node.metadata?.cameraControl}
+                            onCameraControlChange={(cameraControl) => onConfigChange(node.id, { cameraControl })}
+                            theme={theme}
+                            compact={!expanded}
+                            label={mode === "video" ? "运镜" : undefined}
+                        />
+                    ) : null}
+                    <CanvasPromptFontControl />
+                </>
+            ) : null}
+        </div>
+    );
+
+    const modelControl = simpleMode ? (
+        <span className="min-w-0 truncate px-2" style={{ color: theme.node.muted }}>
+            {activeReferenceCount ? `已连接 ${activeReferenceCount} 个素材` : "将使用默认模型与参数"}
+        </span>
+    ) : (
+        <div className="canvas-node-composer-model">
+            {availableModels.length ? (
+                <ModelPicker
+                    className="!h-7 !min-w-0 !font-normal [&_img]:!size-3 [&_.lucide]:!size-3"
+                    config={config}
+                    value={config.model}
+                    onChange={(model) => {
+                        if (mode === "video") {
+                            if (model !== config.model) onConfigChange(node.id, videoModelSelectionPatch(globalConfig, model));
+                            return;
+                        }
+                        const patch = mode === "image" ? { model, ...defaultImageParamsForModel(config, model) } : { model };
+                        if (mode === "image") {
+                            const nextConfig = buildNodeConfig(globalConfig, { ...node, metadata: { ...node.metadata, ...patch } }, mode, { ...requirements, options: undefined });
+                            rememberImageSettings({ model: nextConfig.model, ratio: nextConfig.size, quality: nextConfig.quality, count: nextConfig.count, transparentBackground: nextConfig.transparentBackground });
+                        }
+                        onConfigChange(node.id, patch);
+                    }}
+                    capability={mode}
+                    requirements={resolvedRequirements}
+                    onMissingConfig={() => navigateToSettings({ section: "channels", continueCreation: true })}
+                    variant="canvas"
+                    showConfiguredModelName
+                    showVideoPriceDetails={false}
+                />
+            ) : (
+                <button
+                    type="button"
+                    className="canvas-composer-model-picker flex !h-7 min-w-0 items-center px-2 text-left !font-normal"
+                    aria-label="暂无模型可用，连接内置算力"
+                    title="暂无模型可用，连接内置算力"
+                    onClick={() => navigateToSettings({ section: "channels", continueCreation: true })}
+                >
+                    <span className="truncate">暂无模型可用，连接内置算力</span>
+                </button>
+            )}
+        </div>
+    );
 
     return (
-        <div className="canvas-node-composer-footer">
-            <div className="canvas-node-composer-model">
-                {availableModels.length ? (
-                    <ModelPicker
-                        className="!h-7 !min-w-0 !font-normal [&_img]:!size-3 [&_.lucide]:!size-3"
-                        config={config}
-                        value={config.model}
-                        onChange={(model) => {
-                            if (mode === "video") {
-                                if (model !== config.model) onConfigChange(node.id, videoModelSelectionPatch(globalConfig, model));
-                                return;
-                            }
-                            const patch = mode === "image" ? { model, ...defaultImageParamsForModel(config, model) } : { model };
-                            if (mode === "image") {
-                                const nextConfig = buildNodeConfig(globalConfig, { ...node, metadata: { ...node.metadata, ...patch } }, mode, { ...requirements, options: undefined });
-                                rememberImageSettings({ model: nextConfig.model, ratio: nextConfig.size, quality: nextConfig.quality, count: nextConfig.count, transparentBackground: nextConfig.transparentBackground });
-                            }
-                            onConfigChange(node.id, patch);
-                        }}
-                        capability={mode}
-                        requirements={resolvedRequirements}
-                        onMissingConfig={() => navigateToSettings({ section: "channels", continueCreation: true })}
-                        variant="canvas"
-                        showConfiguredModelName
-                        showVideoPriceDetails={false}
-                    />
-                ) : (
-                    <button
-                        type="button"
-                        className="canvas-composer-model-picker flex !h-7 min-w-0 items-center px-2 text-left !font-normal"
-                        aria-label="暂无模型可用，连接内置算力"
-                        title="暂无模型可用，连接内置算力"
-                        onClick={() => navigateToSettings({ section: "channels", continueCreation: true })}
-                    >
-                        <span className="truncate">暂无模型可用，连接内置算力</span>
-                    </button>
-                )}
+        <>
+            <div className="canvas-node-composer-footer">
+                {modelControl}
+                {actions}
             </div>
-            {actions}
-        </div>
+            {tools}
+        </>
     );
 }
 

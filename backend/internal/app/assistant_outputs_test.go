@@ -1,14 +1,67 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"testing"
 	"time"
 
+	"infinite-canvas/backend/internal/assistantturns"
 	"infinite-canvas/backend/internal/model"
+	"infinite-canvas/backend/internal/operations"
 	"infinite-canvas/backend/internal/repository"
 )
+
+func TestAssistantGoalRenderUsesOnlySettledReceiptsFromItsSession(t *testing.T) {
+	_, db := newTimelineTaskTestService(t)
+	svc := NewLocal(repository.New(db), t.TempDir())
+	if err := db.Create(&model.Workspace{ID: "owner", Name: "test"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	const canvasID, sessionID, originID, currentID = "outputs-canvas", "render-session", "1111abcd2222abcd", "1111abcd2222abce"
+	if _, err := svc.UpsertUserCanvasProject("owner", json.RawMessage(`{"id":"outputs-canvas","revision":0,"nodes":[],"connections":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	for _, turn := range []model.AssistantTurn{
+		{TurnID: originID, State: assistantturns.StateSettled},
+		{TurnID: currentID, State: assistantturns.StateOpen},
+	} {
+		turn.UserID, turn.CanvasID, turn.DurableSessionID = "owner", canvasID, sessionID
+		if err := db.Create(&turn).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	opID, taskID, clientID := "render-op", "render-task", "assistant-render:render-op"
+	payload, err := json.Marshal(map[string]string{"taskId": taskID, "canvasId": canvasID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.AgentOpRecord{UserID: "owner", TurnID: originID, OpID: opID,
+		Op: "canvas.timeline.render", Status: "succeeded", ResultJSON: string(payload)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Task{ID: taskID, UserID: "owner", ProjectID: canvasID, ClientOperationID: &clientID,
+		Type: model.TaskTypeTimelineRender, Status: model.TaskStatusSucceeded, Provider: "local"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	input := operations.GoalRenderQualityInput{CanvasID: canvasID, NodeID: "deleted-film", TaskID: taskID, RenderTurnID: originID, SessionID: sessionID}
+	check := func(want string) {
+		t.Helper()
+		_, err := svc.AssistantGoalRenderQuality(context.Background(), "owner", currentID, input)
+		if err == nil || operations.AsError(err).Reason != want {
+			t.Fatalf("quality error = %v, want %s", err, want)
+		}
+	}
+	check("render_binding_changed")
+	input.SessionID = "another-session"
+	check("render_receipt_missing")
+	input.SessionID = sessionID
+	if err := db.Model(&model.AssistantTurn{}).Where("turn_id = ?", originID).Update("undone", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	check("render_receipt_missing")
+}
 
 func TestAssistantOutputsValidateReceiptTaskAndCanvasOwnership(t *testing.T) {
 	_, db := newTimelineTaskTestService(t)

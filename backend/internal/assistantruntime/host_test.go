@@ -255,11 +255,16 @@ func TestOpsBaseURLPrefersExplicitAddress(t *testing.T) {
 
 func TestBuildEnvStripsInheritedSecretsAndClearsBlankAuthority(t *testing.T) {
 	dataDir := t.TempDir()
+	goalTunables := []string{
+		"BEEFTV_AGENT_GOAL_MAX_TASKS", "BEEFTV_AGENT_GOAL_MAX_TOTAL_TASKS", "BEEFTV_AGENT_GOAL_MAX_CONCURRENCY",
+		"BEEFTV_AGENT_GOAL_MAX_ATTEMPTS", "BEEFTV_AGENT_GOAL_MAX_TOKENS", "BEEFTV_AGENT_GOAL_MAX_REQUESTS_PER_TURN",
+		"BEEFTV_AGENT_GOAL_REVIEWER_MODEL",
+	}
 	host := New(Options{
 		DataDir:   dataDir,
 		HostToken: func() string { return "pinned-host" },
 		Environ: func() []string {
-			return []string{
+			inherited := []string{
 				"PATH=/usr/bin:/opt/homebrew/bin",
 				"HOME=/tmp",
 				"BEEFTV_AGENT_PORT=18500",
@@ -273,6 +278,10 @@ func TestBuildEnvStripsInheritedSecretsAndClearsBlankAuthority(t *testing.T) {
 				"BEEFTV_AGENT_MAX_TOKENS=1234",
 				"BEEFTV_AGENT_THINKING=medium",
 			}
+			for _, key := range goalTunables {
+				inherited = append(inherited, key+"=8")
+			}
+			return inherited
 		},
 	})
 	env := host.buildEnv(assistant.Provider{Model: "m", BaseURL: "https://example.invalid/v1", Protocol: "chat-completion"}, childPin{
@@ -317,6 +326,11 @@ func TestBuildEnvStripsInheritedSecretsAndClearsBlankAuthority(t *testing.T) {
 	}
 	if envValue(env, "BEEFTV_AGENT_THINKING") != "medium" {
 		t.Fatalf("思考强度应保留，得到 %q", envValue(env, "BEEFTV_AGENT_THINKING"))
+	}
+	for _, key := range goalTunables {
+		if got := envValue(env, key); got != "8" {
+			t.Errorf("Super Agent 配置 %s 没有传到宿主，得到 %q", key, got)
+		}
 	}
 	explicitEnv := host.buildEnv(assistant.Provider{
 		Model: "m", BaseURL: "https://example.invalid/v1", Protocol: "chat-completion",

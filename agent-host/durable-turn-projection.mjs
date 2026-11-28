@@ -184,7 +184,7 @@ export function publicDurableTurn(active, running = false) {
   // `reasoning` is the curated thinking projection (id/text/status only), not a raw
   // provider block; history and turn_end must both carry it or the panel would show
   // thinking while streaming and lose it on reload.
-  const keys = ['permissionMode', 'agentMode', 'goalTeam', 'goalRevision', 'turnId', 'requestId', 'submissionId', 'continuationId', 'userText', 'selectedNodeIds', 'attachments', 'skills',
+  const keys = ['permissionMode', 'agentMode', 'nodeHandoff', 'goalTeam', 'goalRevision', 'goalSourceTurnId', 'turnId', 'requestId', 'submissionId', 'continuationId', 'userText', 'selectedNodeIds', 'attachments', 'skills',
     'references', 'supplements', 'supplementInputs', 'createdAt', 'reply', 'toolCalls', 'change', 'proposals', 'scriptProposals', 'plan',
     'reasoning', 'cancelled', 'error', 'errorReason', 'sessionId', 'status'];
   const result = Object.fromEntries(keys.filter((key) => active[key] !== undefined).map((key) => [key, active[key]]));

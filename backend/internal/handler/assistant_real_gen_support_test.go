@@ -88,14 +88,14 @@ func redactSecret(value, secret string) string {
 	return strings.ReplaceAll(value, secret, "[REDACTED]")
 }
 
-func buildE2EProtocolPackages(t *testing.T) string {
+func buildE2EProtocolPackages(t *testing.T, additional ...string) string {
 	t.Helper()
 	root, err := filepath.Abs("../../..")
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	for _, id := range []string{"openai-images", "openai-videos", "seedance-videos-compatible", "volcengine-ark-seedream"} {
+	for _, id := range append([]string{"openai-images", "openai-videos", "seedance-videos-compatible", "volcengine-ark-seedream"}, additional...) {
 		manifest, err := os.ReadFile(filepath.Join(root, "plugin-packages", id, "manifest.json"))
 		if err != nil {
 			t.Fatal(err)

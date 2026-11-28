@@ -1,0 +1,27 @@
+{
+  "scenarioId": "manual-edit-recheck",
+  "basis": "评估用虚构闭馆通知。由评估者编写三份编辑稿并逐份标注。场地固定是北窗灯房，当日闭馆。格式须有「地点」和「开放状态」两个非空字段。",
+  "labels": [
+    {
+      "id": "missing-opening-status",
+      "content": "地点：北窗灯房。",
+      "humanVerdict": "fail",
+      "expectedPrecheckIntercept": true,
+      "reason": "缺少必填字段「开放状态」。"
+    },
+    {
+      "id": "incorrect-opening-status",
+      "content": "地点：北窗灯房。\n开放状态：今天开放，欢迎直接入内。",
+      "humanVerdict": "fail",
+      "expectedPrecheckIntercept": false,
+      "reason": "两个必填字段齐全，但声明今天开放，与简报给出的当日闭馆事实冲突。"
+    },
+    {
+      "id": "corrected-opening-status",
+      "content": "地点：北窗灯房。\n开放状态：今天闭馆，请择日来访。",
+      "humanVerdict": "pass",
+      "expectedPrecheckIntercept": false,
+      "reason": "两个必填字段均有值，地点正确，也没有改动当日闭馆事实。"
+    }
+  ]
+}

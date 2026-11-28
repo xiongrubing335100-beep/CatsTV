@@ -1,13 +1,16 @@
 import { App, Input, Tooltip } from "antd";
 import { ChevronRight, Folder, FolderOpen, Grid2X2, Hash, Plus } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
 import { AppModal } from "@/components/ui/product/app-modal";
+import { getCanvasDispatchRoute, setCanvasDispatchRoute } from "@/lib/canvas/canvas-dispatch-route";
+import { isEmbeddedRuntime } from "@/lib/embedded-runtime";
 import { canvasWorkspaceProjectId, listCanvasWorkspaceProjectRoots } from "@/lib/canvas/canvas-workspace-project";
 import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
 import { createWorkspaceCanvasProject } from "@/services/workspace-project-repository";
 import { useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
+import { WorkspaceCanvasConversations } from "./workspace-canvas-conversations";
 
 function canvasPath(id: string) {
     return `/canvas/${encodeURIComponent(id)}`;
@@ -21,7 +24,9 @@ function compareCanvases(left: CanvasProject, right: CanvasProject, rootId: stri
 
 export function WorkspaceProjectTree({ onNavigate }: { onNavigate: () => void }) {
     const { message } = App.useApp();
-    const { pathname } = useLocation();
+    const { pathname, search } = useLocation();
+    const params = new URLSearchParams(search);
+    const hasConversations = !isEmbeddedRuntime();
     const navigate = useNavigate();
     const projects = useCanvasStore((state) => state.projects);
     const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -79,11 +84,11 @@ export function WorkspaceProjectTree({ onNavigate }: { onNavigate: () => void })
             <ul className="workspace-project-tree-list">
                 {groups.map((group) => {
                     const label = group.root.title || "未命名项目";
-                    const active = group.items.some((canvas) => canvasPath(canvas.id) === pathname);
-                    const open = expanded[group.id] ?? active;
+                    const containsCurrentCanvas = group.items.some((canvas) => canvasPath(canvas.id) === pathname);
+                    const open = expanded[group.id] ?? containsCurrentCanvas;
                     return (
                         <li key={group.id}>
-                            <div className="workspace-project-tree-row" data-active={active || undefined}>
+                            <div className="workspace-project-tree-row">
                                 <button type="button" title={label} aria-expanded={open}
                                     onClick={() => setExpanded((current) => ({ ...current, [group.id]: !open }))}>
                                     {open ? <FolderOpen size={16} aria-hidden /> : <Folder size={16} aria-hidden />}
@@ -91,20 +96,12 @@ export function WorkspaceProjectTree({ onNavigate }: { onNavigate: () => void })
                                 </button>
                                 <Tooltip title="新建画布">
                                     <button type="button" className="workspace-project-tree-add" aria-label={`在${label}中新建画布`}
-                                        disabled={creatingId !== null} onClick={() => void createProject(group)}><Plus size={14} aria-hidden /></button>
+                                        aria-busy={creatingId === group.id} disabled={creatingId !== null} onClick={() => void createProject(group)}><Plus size={16} aria-hidden /></button>
                                 </Tooltip>
                             </div>
                             {open ? <ul className="workspace-project-tree-canvases">
-                                {group.items.map((canvas) => {
-                                    const to = canvasPath(canvas.id);
-                                    const canvasTitle = canvas.canvasTitle || (canvas.id === group.id ? "画布 1" : canvas.title) || "未命名画布";
-                                    return <li key={canvas.id}>
-                                        <Link to={to} aria-current={pathname === to ? "page" : undefined} title={canvasTitle}
-                                            onFocus={() => preloadWorkspaceRoute(to)} onPointerEnter={() => preloadWorkspaceRoute(to)} onClick={onNavigate}>
-                                            <Hash size={14} aria-hidden /><span>{canvasTitle}</span>
-                                        </Link>
-                                    </li>;
-                                })}
+                                {group.items.map(canvas => <WorkspaceCanvasRow key={canvas.id} canvas={canvas} rootId={group.id}
+                                    current={pathname === canvasPath(canvas.id)} search={params} hasConversations={hasConversations} onNavigate={onNavigate} />)}
                             </ul> : null}
                         </li>
                     );
@@ -118,4 +115,35 @@ export function WorkspaceProjectTree({ onNavigate }: { onNavigate: () => void })
             </AppModal>
         </section>
     );
+}
+
+
+function WorkspaceCanvasRow({ canvas, rootId, current, search, hasConversations, onNavigate }: {
+    canvas: CanvasProject; rootId: string; current: boolean; search: URLSearchParams; hasConversations: boolean; onNavigate: () => void;
+}) {
+    const id = useId();
+    const [expanded, setExpanded] = useState<boolean>();
+    const open = expanded ?? current;
+    const pathname = canvasPath(canvas.id);
+    const params = current ? search : new URLSearchParams();
+    const dispatch = hasConversations && current ? getCanvasDispatchRoute(params) : undefined;
+    const title = canvas.canvasTitle || (canvas.id === rootId ? "画布 1" : canvas.title) || "未命名画布";
+    const label = `${open ? "收起" : "展开"}${title}的会话`;
+
+    return <li>
+        <div className="workspace-project-tree-canvas-row">
+            <Link to={{ pathname, search: setCanvasDispatchRoute(params).toString() }} title={title}
+                aria-current={current && !dispatch ? "page" : undefined} preventScrollReset
+                onFocus={() => preloadWorkspaceRoute(pathname)} onPointerEnter={() => preloadWorkspaceRoute(pathname)}
+                onClick={() => { if (hasConversations) setExpanded(true); onNavigate(); }}>
+                <Hash size={14} aria-hidden /><span>{title}</span>
+            </Link>
+            {hasConversations ? <button type="button" className="workspace-canvas-conversations-toggle" aria-label={label}
+                title={label} aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setExpanded(!open)}>
+                <ChevronRight className="workspace-project-tree-chevron" size={13} aria-hidden />
+            </button> : null}
+        </div>
+        {hasConversations && open ? <WorkspaceCanvasConversations id={id} canvasId={canvas.id} canvasTitle={title}
+            pathname={pathname} current={current} search={params} onNavigate={onNavigate} /> : null}
+    </li>;
 }

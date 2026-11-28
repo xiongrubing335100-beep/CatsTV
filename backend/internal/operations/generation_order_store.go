@@ -343,7 +343,13 @@ func RecordAssistantGenerationProposalInTx(tx *gorm.DB, userID, turnID, canvasID
 	}
 	if turn.GenerationAuthorizationJSON != "" {
 		var existing GenerationAuthorization
-		if json.Unmarshal([]byte(turn.GenerationAuthorizationJSON), &existing) == nil && existing.SourceTurnID != "" {
+		if err := json.Unmarshal([]byte(turn.GenerationAuthorizationJSON), &existing); err != nil {
+			return err
+		}
+		if existing.ProposalID != "" && existing.ProposalID != proposal.ProposalID && (proposal.Actor != nil || (existing.Actor != nil && existing.SourceTurnID == "")) {
+			return Conflict("proposal_already_pending", "本轮已有生成方案，请先确认已有方案；新的生成需求请另开一轮", map[string]any{"proposalId": existing.ProposalID})
+		}
+		if existing.SourceTurnID != "" {
 			return nil
 		}
 	}

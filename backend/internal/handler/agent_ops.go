@@ -62,6 +62,7 @@ func RegisterAgentOpsRoutes(r gin.IRouter, svc agentOpsService, store *agentops.
 			return
 		}
 		caller = withRequestScope(caller, scope)
+		caller.DiscoverSpecialistTools = caller.Kind == agentops.CallerAssistant && scope != nil && scope.CanvasID == ""
 		ok(c, gin.H{"ops": registry.List(caller), "readOnly": caller.ReadOnly, "client": clientLabel, "caller": caller.Kind, "approvalMode": caller.EffectiveApprovalMode()})
 	})
 
@@ -275,8 +276,9 @@ func RegisterAgentOpsRoutes(r gin.IRouter, svc agentOpsService, store *agentops.
 		// 只读能力只由客户端身份（登记模式）决定：请求体不接受 readOnly，
 		// 免得调用方误以为声明一个字段就能改能力模式。
 		var req struct {
-			OpID   string          `json:"opId"`
-			Params json.RawMessage `json:"params"`
+			Specialist json.RawMessage `json:"specialist"`
+			OpID       string          `json:"opId"`
+			Params     json.RawMessage `json:"params"`
 		}
 		if len(strings.TrimSpace(string(body))) > 0 {
 			if err := json.Unmarshal(body, &req); err != nil {
@@ -298,6 +300,10 @@ func RegisterAgentOpsRoutes(r gin.IRouter, svc agentOpsService, store *agentops.
 			return
 		}
 		caller = withRequestScope(caller, scope)
+		if err := caller.BindSpecialist(req.Specialist, turnID); err != nil {
+			failAgentOps(c, err)
+			return
+		}
 		result, execErr := registry.Execute(agentops.Request{
 			Context: c.Request.Context(),
 			OpID:    req.OpID, Op: c.Param("op"), UserID: user.ID, Caller: caller, Params: req.Params,

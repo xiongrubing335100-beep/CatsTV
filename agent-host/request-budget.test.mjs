@@ -79,13 +79,6 @@ describe("server 接线", () => {
         expect(bridgeSource).not.toContain("X-Beeftv-Owner");
     });
 
-    test("预算按轮构造并跑在独立的异步上下文里", () => {
-        expect(serverSource).toContain("turnBudgetContext.run(entry.budget");
-        expect(serverSource).toContain("createDurableTurnBudget(entry,{maxRequests:MAX_REQUESTS_PER_TURN");
-        expect(serverSource).not.toContain("MAX_MODEL_REQUESTS");
-        expect(serverSource).not.toContain("readFileSync(ledgerPath");
-    });
-
     test("模型能力描述里不再有 operationId，幂等键只由宿主生成", () => {
         expect(bridgeSource).toContain("delete clone.properties.operationId");
         expect(bridgeSource).toContain("name !== 'canvasId' && name !== 'operationId'");

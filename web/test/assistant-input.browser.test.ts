@@ -12,6 +12,7 @@ const chats: Record<string, any>[] = [], supplements: Record<string, any>[] = []
 const externalConnections: Record<string, any>[] = [];
 const undoRequests: Record<string, any>[] = [];
 let rejectNextUndo = false;
+let onSpecialistUndo: ((path: string, body: unknown) => Promise<Response>) | undefined;
 let onGoalChat: ((goal: string) => Response) | undefined;
 let running = false, cancelled = false, nextId = 0, failNextAsset = false;
 let activePermissionMode: string | undefined;
@@ -78,8 +79,8 @@ beforeAll(async () => {
         if (pathname.startsWith("/api/resources/") && pathname.endsWith("/file")) {
             mediaRequests.push({ path: new URL(req.url).pathname + new URL(req.url).search, token: req.headers.get("X-Desktop-Token") });
             if (req.headers.get("X-Desktop-Token") !== "synthetic-desktop-preview") return Response.json({ code: 403 }, { status: 403 });
-            if (holdFirstPreview && pathname.includes("/r1/")) { holdFirstPreview = false; await new Promise<void>(resolve => { releaseFirstPreview = resolve; markFirstPreviewStarted(); }); }
             const file = resources.get(pathname.split("/")[3]) || { bytes: png, mimeType: "image/png" };
+            if (holdFirstPreview && file.mimeType === "image/jpeg") { holdFirstPreview = false; await new Promise<void>(resolve => { releaseFirstPreview = resolve; markFirstPreviewStarted(); }); }
             return new Response(file.bytes, { headers: { "content-type": file.mimeType } });
         }
         if (/^\/api\/resources\/[^/]+$/.test(pathname)) {
@@ -122,6 +123,9 @@ beforeAll(async () => {
         }
         if (pathname.endsWith("/assistant/steer")) { supplements.push(await req.json()); return ok({ accepted: true }); }
         if (pathname.endsWith("/assistant/cancel")) { cancelled = true; running = false; return ok({ accepted: true }); }
+        if (pathname.includes("/specialists/") && pathname.endsWith("/undo") && onSpecialistUndo) {
+            return onSpecialistUndo(pathname, await req.json());
+        }
         if (pathname.includes("/assistant/turns/") && pathname.endsWith("/undo")) {
             undoRequests.push(await req.json());
             if (rejectNextUndo) { rejectNextUndo = false; return Response.json({ code: 409, reason: "canvas_changed_since_turn" }, { status: 409 }); }
@@ -141,7 +145,7 @@ beforeAll(async () => {
             return new Response(JSON.stringify({ type: "turn_end", ...turn }) + "\n", { headers: { "content-type": "application/x-ndjson" } });
         }
         if (pathname.startsWith("/api/")) return ok({});
-        return new Response('<html><meta name="viewport" content="width=device-width"><style>:root{--background:#fff;--foreground:#222;--muted:#f4f4f4;--muted-foreground:#666;--border:#ddd;--card:#fff;--fs-body:14px}*{box-sizing:border-box}body{margin:0}</style><link rel="stylesheet" href="/harness.css"><div id="root"></div><script type="module" src="/harness.js"></script></html>', { headers: { "content-type": "text/html" } });
+        return new Response('<html><meta name="viewport" content="width=device-width"><style>:root{--background:#fff;--foreground:#222;--muted:#f4f4f4;--muted-foreground:#666;--border:#ddd;--card:#fff;--fs-body:14px;--shadow-lg:0 0 24px #5556}*{box-sizing:border-box}body{margin:0}</style><link rel="stylesheet" href="/harness.css"><div id="root"></div><script type="module" src="/harness.js"></script></html>', { headers: { "content-type": "text/html" } });
     } });
     const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find((item): item is string => Boolean(item && existsSync(item)));
     browser = await chromium.launch({ executablePath, headless: true });
@@ -157,6 +161,326 @@ beforeEach(() => {
     failHistoryStatus = 0;
     sessionSummaries = [];
 });
+
+test("canvas bottom accepts text before opening the conversation and sends it as a Super Agent goal", async () => {
+    const page = await browser.newPage();
+    const chatCount = chats.length;
+    const turnCount = turns.length;
+    try {
+        await page.goto(new URL("?inline", server.url.toString().replace("localhost", "127.0.0.1")).toString());
+        const inline = page.getByRole("textbox", { name: "输入创作目标", exact: true });
+        await page.getByLabel("输入创作目标", { exact: true }).click({ timeout: 4500 });
+        expect(await inline.evaluate(element => document.activeElement === element)).toBe(true);
+        await inline.fill("整理角色参考 @画布人像");
+        await page.locator("[data-canvas-resource-mention-menu]").getByText("画布人像", { exact: true }).click();
+        await inline.press("Shift+Enter");
+        await inline.press("End");
+        await page.keyboard.insertText("保留角色造型");
+        expect(await page.getByRole("complementary", { name: "BeefTV Agent" }).count()).toBe(0);
+        expect(chats).toHaveLength(0);
+        await inline.press("Escape");
+        await page.keyboard.press("/");
+        expect(await inline.evaluate(element => document.activeElement === element)).toBe(true);
+        const posted = page.waitForResponse(response => response.url().endsWith("/assistant/chat"), { timeout: 6000 });
+        await inline.press("Enter");
+        await posted;
+        expect(chats).toHaveLength(1);
+        expect(chats[0]).toMatchObject({ agentMode: "super", selectedNodeIds: ["n1"] });
+        expect(chats[0].message).toContain("@[node:n1]");
+        expect(chats[0].message).toContain("\n保留角色造型");
+        await page.getByRole("complementary", { name: "BeefTV Agent" }).getByText("已读取提供的参考素材。").waitFor();
+    } finally {
+        chats.splice(chatCount);
+        turns.splice(turnCount);
+        await page.close();
+    }
+}, 15000);
+
+test("node handoff sends a typed goal for exactly that card without submitting the canvas draft", async () => {
+    for (const { label, kind, nodeId, action } of [
+        { label: "图片", kind: "image", nodeId: "n1", action: "图片提示词" },
+        { label: "视频", kind: "video", nodeId: "n2", action: "视频提示词" },
+        { label: "文字", kind: "text", nodeId: "n3", action: "写进这张文字卡" },
+        { label: "音频", kind: "audio", nodeId: "n4", action: "配音、音乐或音效" },
+    ]) {
+        const page = await browser.newPage();
+        const chatCount = chats.length;
+        const turnCount = turns.length;
+        try {
+            await page.goto(new URL("?inline&handoff", server.url.toString().replace("localhost", "127.0.0.1")).toString());
+            await page.getByRole("textbox", { name: "输入创作目标", exact: true }).fill("单独保留的草稿");
+            const posted = page.waitForResponse(response => response.url().endsWith("/assistant/chat"), { timeout: 6000 });
+            await page.getByRole("group", { name: label }).getByRole("button", { name: "交给 Agent" }).click();
+            await posted;
+            expect(chats.slice(chatCount)).toEqual([expect.objectContaining({ agentMode: "super", nodeHandoff: kind, selectedNodeIds: [nodeId],
+                message: expect.stringContaining(action) })]);
+            expect(chats.at(-1)?.message).not.toContain("单独保留的草稿");
+            const main = page.getByRole("complementary", { name: "BeefTV Agent" });
+            await main.getByText("已读取提供的参考素材。").waitFor();
+            await main.getByRole("button", { name: "关闭 Agent" }).click();
+            expect(await page.getByRole("textbox", { name: "输入创作目标", exact: true }).innerText()).toBe("单独保留的草稿");
+        } finally {
+            chats.splice(chatCount);
+            turns.splice(turnCount);
+            await page.close();
+        }
+    }
+}, 20000);
+
+test("answering a clarification keeps the original node bound in the main conversation", async () => {
+    const page = await browser.newPage();
+    const chatCount = chats.length;
+    const turnCount = turns.length;
+    onGoalChat = message => {
+        const turn = { type: "turn_end", turnId: `handoff-${chats.length}`, userText: message, agentMode: "super", nodeHandoff: "text",
+            selectedNodeIds: ["n3"], toolCalls: [], proposals: [], error: null, cancelled: false, createdAt: "2026-10-08",
+            reply: message === "写港口迎客语" ? "雾灯亮着。" : "很长的内部说明。<user_action>这张卡想写给谁？</user_action>" };
+        turns.push(turn);
+        return new Response(JSON.stringify(turn) + "\n", { headers: { "content-type": "application/x-ndjson" } });
+    };
+    try {
+        await page.goto(new URL("?inline&handoff", server.url.toString().replace("localhost", "127.0.0.1")).toString());
+        await page.getByRole("group", { name: "文字" }).getByRole("button", { name: "交给 Agent" }).click();
+        const main = page.getByRole("complementary", { name: "BeefTV Agent" });
+        await main.getByText("继续处理「文字」").waitFor();
+        await main.getByText("这张卡想写给谁？").waitFor();
+        expect(await main.getByText("很长的内部说明。", { exact: false }).count()).toBe(0);
+        await main.getByRole("textbox").fill("写港口迎客语");
+        await main.getByRole("textbox").press("Enter");
+        await main.getByText("雾灯亮着。", { exact: true }).waitFor();
+        expect(chats.at(-1)).toMatchObject({ message: "写港口迎客语", selectedNodeIds: ["n3"], nodeHandoff: "text" });
+        expect(await main.getByText("继续处理「文字」").count()).toBe(0);
+    } finally {
+        onGoalChat = undefined;
+        chats.splice(chatCount);
+        turns.splice(turnCount);
+        await page.close();
+    }
+}, 15000);
+
+test("canvas composer scopes a point mark and an uploaded attachment to the same goal", async () => {
+    const page = await browser.newPage();
+    const chatCount = chats.length;
+    const turnCount = turns.length;
+    try {
+        await page.goto(new URL("?inline", server.url.toString().replace("localhost", "127.0.0.1")).toString());
+        await page.getByRole("button", { name: "圈画给 Agent" }).click();
+        await page.mouse.click(180, 150);
+        const note = page.getByRole("textbox", { name: "描述标记处" });
+        await note.fill("请调暖这个位置");
+        await page.getByRole("button", { name: "完成标记" }).click();
+        await page.getByRole("button", { name: "移除画布标记" }).waitFor();
+        const picker = page.waitForEvent("filechooser");
+        await page.getByRole("button", { name: "添加画布对话附件" }).click();
+        await (await picker).setFiles(scratch + "/portrait.png");
+        await page.getByRole("button", { name: "移除 portrait.png" }).waitFor();
+        expect(chats).toHaveLength(chatCount);
+        const posted = page.waitForResponse(response => response.url().endsWith("/assistant/chat"));
+        await page.getByRole("button", { name: "发送创作目标" }).click();
+        await posted;
+        expect(chats.at(-1)).toMatchObject({ agentMode: "super", selectedNodeIds: ["n1"], attachments: [{ name: "portrait.png", kind: "image" }] });
+        expect(chats.at(-1)?.message).toContain("请调暖这个位置");
+        expect(chats.at(-1)?.message).toContain("@[node:n1]");
+        await page.getByText("已附画布标记", { exact: true }).waitFor();
+        expect(await page.getByText(/画布坐标/).count()).toBe(0);
+    } finally {
+        chats.splice(chatCount);
+        turns.splice(turnCount);
+        await page.close();
+    }
+}, 15000);
+
+test("Tab accepts a selected canvas reference from the empty composer and keeps the caret after it", async () => {
+    const page = await browser.newPage();
+    try {
+        await page.goto(new URL("?inline", server.url.toString().replace("localhost", "127.0.0.1")).toString());
+        await page.locator("[data-node-id='n1']").click();
+        await page.keyboard.press("/");
+        const composer = page.getByRole("textbox", { name: "输入创作目标" });
+        await page.getByText("基于 @画布人像", { exact: true }).waitFor();
+        await page.keyboard.press("Tab");
+        await page.keyboard.insertText("保持原来的姿态");
+        expect(await composer.textContent()).toBe("基于 @画布人像 保持原来的姿态");
+        await composer.locator("[data-mention-reference-id='node:n1']").waitFor();
+    } finally { await page.close(); }
+}, 15000);
+
+test("composer expands to show selected references and remembers only retained nodes in the submitted draft", async () => {
+    const page = await browser.newPage({ reducedMotion: "reduce" });
+    const chatCount = chats.length;
+    const turnCount = turns.length;
+    try {
+        await page.goto(new URL("?inline", server.url.toString().replace("localhost", "127.0.0.1")).toString());
+        const editor = page.getByRole("textbox", { name: "输入创作目标" });
+        await editor.waitFor();
+        const form = page.locator(".canvas-assistant-launcher");
+        const width = (await form.boundingBox())!.width;
+        await page.keyboard.press("/");
+        await page.waitForFunction(initial => document.querySelector(".canvas-assistant-launcher")!.getBoundingClientRect().width > initial + 40, width, { timeout: 3000 });
+        await page.locator("[data-node-id='n1']").click();
+        await page.getByRole("button", { name: "在画布上定位 画布人像" }).waitFor({ timeout: 3000 });
+        await page.locator("[data-node-id='n2']").click({ modifiers: ["Shift"] });
+        const count = page.getByRole("button", { name: "已引用 2 个节点" });
+        expect(await count.getAttribute("aria-expanded")).toBe("false");
+        expect(await count.textContent()).toBe("");
+        expect(await count.locator("svg").count()).toBe(1);
+        await count.hover();
+        const portrait = page.getByRole("button", { name: "在画布上定位 画布人像", exact: true });
+        const video = page.getByRole("button", { name: "在画布上定位 雨夜片段", exact: true });
+        await video.waitFor({ timeout: 3000 });
+        const first = (await portrait.boundingBox())!;
+        const second = (await video.boundingBox())!;
+        expect(second.x).toBeLessThan(first.x + first.width);
+        expect(await count.textContent()).toBe("2");
+        expect(await video.locator(".canvas-launcher-reference-tile").evaluate(element => getComputedStyle(element).boxShadow)).toBe("none");
+        const cards = page.locator(".canvas-launcher-reference-card");
+        expect(await page.locator(".canvas-launcher-reference-card[data-active]").count()).toBe(0);
+        const videoGlyph = video.locator(".canvas-launcher-reference-glyph");
+        const restingGlyph = (await videoGlyph.boundingBox())!;
+        const anchor = (await count.boundingBox())!;
+        const videoCenter = second.x + second.width / 2;
+        await page.mouse.move(videoCenter, anchor.y + anchor.height / 2);
+        await page.mouse.move(videoCenter, second.y + second.height / 2, { steps: 12 });
+        expect(await count.getAttribute("aria-expanded")).toBe("true");
+        await page.waitForFunction(initialY => {
+            const preview = document.querySelector("[data-node-id='n2'][data-canvas-assistant-reference-preview]");
+            const glyph = document.querySelector("[data-reference-node-id='n2'] .canvas-launcher-reference-glyph");
+            return preview && glyph && glyph.getBoundingClientRect().y < initialY - 4;
+        }, restingGlyph.y, { timeout: 3000 });
+        const activeCard = cards.filter({ has: video });
+        expect(await activeCard.locator(".canvas-launcher-reference-name").textContent()).toBe("雨夜片段");
+        expect(await activeCard.evaluate(element => getComputedStyle(element).zIndex)).toBe("1");
+        const videoRemove = page.getByRole("button", { name: "移除引用 雨夜片段" });
+        expect(await videoRemove.evaluate(element => getComputedStyle(element).pointerEvents)).toBe("auto");
+        expect(await page.getByRole("button", { name: "移除引用 画布人像" }).evaluate(element => getComputedStyle(element).pointerEvents)).toBe("none");
+        await page.mouse.move(15, 60);
+        await video.waitFor({ state: "hidden", timeout: 3000 });
+        expect(await count.locator("svg").count()).toBe(1);
+        expect(await page.locator("[data-canvas-assistant-reference-preview]").count()).toBe(0);
+        await count.click();
+        await video.click();
+        expect(await page.evaluate(() => (window as any).assistantInputFixture.locatedNodes().at(-1))).toEqual(["n2"]);
+        await page.getByRole("button", { name: "移除引用 雨夜片段" }).click();
+        await page.locator("[data-canvas-viewport]").click({ position: { x: 30, y: 55 } });
+        await page.getByRole("button", { name: "在画布上定位 画布人像" }).waitFor({ timeout: 3000 });
+        await editor.fill("用保留的人像作参考");
+        const posted = page.waitForResponse(response => response.url().endsWith("/assistant/chat"), { timeout: 6000 });
+        await editor.press("Enter");
+        await posted;
+        expect(chats.at(-1)).toMatchObject({ message: "用保留的人像作参考", selectedNodeIds: ["n1"] });
+    } finally {
+        chats.splice(chatCount);
+        turns.splice(turnCount);
+        await page.close();
+    }
+}, 15000);
+
+test("the second Slash opens skill search from the composer and the chosen skill is sent", async () => {
+    const page = await browser.newPage({ reducedMotion: "reduce" });
+    const chatCount = chats.length;
+    const turnCount = turns.length;
+    const previousSkills = installedSkills;
+    const longNameSkill = { ...selectedSkill, skillName: "AI短剧参考图提示词编写" };
+    installedSkills = [longNameSkill];
+    try {
+        await page.goto(new URL("?inline&workbench", server.url.toString().replace("localhost", "127.0.0.1")).toString());
+        await page.addStyleTag({ path: import.meta.dir + "/../src/styles/globals/foundation/component-tokens-and-base.css" });
+        await page.addStyleTag({ path: import.meta.dir + "/../src/styles/globals/canvas/canvas-node-composer-and-mentions.css" });
+        const editor = page.getByRole("textbox", { name: "输入创作目标" });
+        await editor.waitFor();
+        await page.locator("[data-node-id='n1']").click();
+        await page.locator("[data-node-id='n2']").click({ modifiers: ["Shift"] });
+        await page.keyboard.press("/");
+        await page.keyboard.press("/");
+        const search = page.getByRole("searchbox", { name: "搜索已安装技能" });
+        await search.waitFor({ timeout: 3000 });
+        const menu = page.getByRole("dialog", { name: "选择已安装技能" });
+        const skill = menu.getByRole("button", { name: longNameSkill.skillName, exact: true });
+        await skill.waitFor({ timeout: 3000 });
+        expect(await menu.evaluate(panel => [panel, panel.closest("form")!].map(element => getComputedStyle(element).boxShadow)))
+            .toEqual(["none", "none"]);
+        const bounds = await menu.evaluate(panel => {
+            const form = panel.closest("form")!.getBoundingClientRect();
+            const popup = panel.getBoundingClientRect();
+            return { left: popup.left - form.left, right: form.right - popup.right, gap: form.top - popup.bottom };
+        });
+        expect(bounds.left).toBeGreaterThanOrEqual(0);
+        expect(bounds.right).toBeGreaterThanOrEqual(0);
+        expect(bounds.gap).toBeGreaterThan(0);
+        await search.fill("参考图");
+        await skill.click();
+        const chip = editor.locator(".canvas-resource-inline-mention.is-skill");
+        await chip.waitFor();
+        const send = page.getByRole("button", { name: "发送创作目标" });
+        const shortInput = (await editor.boundingBox())!;
+        const chipRect = (await chip.boundingBox())!;
+        const inlineSend = (await send.boundingBox())!;
+        expect(shortInput.y + shortInput.height - chipRect.y - chipRect.height).toBeGreaterThanOrEqual(2);
+        expect(chipRect.y - shortInput.y).toBeGreaterThanOrEqual(2);
+        expect(await editor.evaluate(element => element.scrollHeight - element.clientHeight)).toBe(0);
+        expect(inlineSend.x).toBeGreaterThan(shortInput.x + shortInput.width);
+
+        await page.keyboard.insertText("做三镜分镜，画面从雾里的码头开始，镜头沿岸慢慢掠过。远处一盏航标灯在夜色里忽明忽暗，请让最后一镜停在天快亮的时候。");
+        const longInput = (await editor.boundingBox())!;
+        expect(longInput.width).toBeGreaterThan(shortInput.width + 100);
+        expect((await send.boundingBox())!.y - longInput.y - longInput.height).toBeGreaterThanOrEqual(4);
+        await page.setViewportSize({ width: 390, height: 700 });
+        const narrowInput = (await editor.boundingBox())!;
+        expect((await send.boundingBox())!.y).toBeGreaterThanOrEqual(narrowInput.y + narrowInput.height);
+        expect(await editor.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
+        const posted = page.waitForResponse(response => response.url().endsWith("/assistant/chat"), { timeout: 6000 });
+        await editor.press("Enter");
+        await posted;
+        expect(chats.at(-1)).toMatchObject({ selectedNodeIds: ["n1", "n2"], skills: [{ skillId: "story", versionId: "story-v1" }] });
+        expect(chats.at(-1)?.message).toContain("做三镜分镜");
+    } finally {
+        installedSkills = previousSkills;
+        chats.splice(chatCount);
+        turns.splice(turnCount);
+        await page.close();
+    }
+}, 15000);
+
+test("holding Space transcribes to the draft, tapping or starting a space drag stays on the canvas", async () => {
+    const page = await browser.newPage();
+    try {
+        await page.addInitScript(() => {
+            let starts = 0;
+            class BrowserSpeechStub {
+                onstart?: () => void;
+                onresult?: (event: { results: unknown[] }) => void;
+                onend?: () => void;
+                start() {
+                    document.documentElement.dataset.speechStarts = String(++starts);
+                    this.onstart?.();
+                }
+                stop() {
+                    const first = { isFinal: true, 0: { transcript: "港口" } };
+                    const second = { isFinal: true, 0: { transcript: "亮起来" } };
+                    this.onresult?.({ results: [first] });
+                    this.onresult?.({ results: [first, second] });
+                    this.onend?.();
+                }
+                abort() { this.onend?.(); }
+            }
+            Object.defineProperty(window, "SpeechRecognition", { value: BrowserSpeechStub });
+        });
+        await page.goto(new URL("?inline", server.url.toString().replace("localhost", "127.0.0.1")).toString());
+        const composer = page.getByRole("textbox", { name: "输入创作目标" });
+        await composer.waitFor();
+        await page.keyboard.press("Space");
+        await page.keyboard.down("Space");
+        await page.mouse.click(180, 150);
+        await page.keyboard.up("Space");
+        expect(await page.locator("html").getAttribute("data-speech-starts")).toBeNull();
+        await page.keyboard.down("Space");
+        await page.getByText("正在听写", { exact: true }).waitFor();
+        await page.keyboard.up("Space");
+        await page.waitForFunction(() => document.querySelector(".canvas-assistant-launcher-input")?.textContent === "港口 亮起来");
+        expect(await page.locator("html").getAttribute("data-speech-starts")).toBe("1");
+        expect(await page.getByRole("complementary", { name: "BeefTV Agent" }).count()).toBe(0);
+    } finally { await page.close(); }
+}, 15000);
 
 test("real Sidebar handles file, paste, drop, attachment-only, purpose/range, draft restore and busy supplement", async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } }); await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
@@ -412,6 +736,92 @@ test("cross-canvas receipts report every target and one atomic undo refreshes al
     await page.close();
 }, 15000);
 
+test("a specialist undo targets only the chosen draft and prevents another write while pending", async () => {
+    turns.length = 0;
+    running = false;
+    const first = { id: "layout-first", role: "layout", title: "摆好开场镜头", instruction: "对齐开场", dependsOn: [], status: "completed", version: 2,
+        reviewHistory: [{ version: 1, approved: false, feedback: "重新对齐" }] };
+    const second = { ...first, id: "layout-two", title: "安排结尾镜头" };
+    const reader = { ...first, id: "read-only", role: "writer", title: "核对开场文本" };
+    const write = (taskId: string, revision: number, nodeId: string) => ({
+        opId: nodeId, actor: { taskId, role: "layout", revision, dependencyVersions: {} }, nodeIds: [nodeId], undone: false, revisionAfter: revision + 30,
+    });
+    const writes = [write(first.id, 1, "old"), write(first.id, 2, "new"), write(second.id, 2, "other")];
+    const requests: { path: string; body: unknown }[] = [];
+    let releaseUndo!: () => void;
+    const held = new Promise<void>(resolve => { releaseUndo = resolve; });
+    let releaseHistory!: () => void;
+    const heldHistory = new Promise<void>(resolve => { releaseHistory = resolve; });
+    let capturedHistory!: () => void;
+    const oldHistoryCaptured = new Promise<void>(resolve => { capturedHistory = resolve; });
+    onSpecialistUndo = async (path, body) => {
+        requests.push({ path, body });
+        await held;
+        const specialistWrites = [{ ...writes[0], undone: true }, ...writes.slice(1)];
+        turns[0].specialistWrites = specialistWrites;
+        return Response.json({ code: 0, data: { revision: 36, restoredNodeIds: ["old"], specialistWrites } });
+    };
+    onGoalChat = goal => {
+        const turn = { turnId: "scoped-layout", userText: goal, agentMode: "super", selectedNodeIds: [], reply: "开场和结尾已整理。",
+            goalTeam: { goal, status: "completed", tasks: [first, second, reader] }, specialistWrites: writes,
+            toolCalls: [], proposals: [], change: null, error: null, cancelled: false, createdAt: "2026-10-08" };
+        turns.push(turn);
+        return new Response(JSON.stringify({ type: "turn_end", ...turn }) + "\n", { headers: { "content-type": "application/x-ndjson" } });
+    };
+    const page = await browser.newPage();
+    try {
+        await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
+        await page.getByRole("textbox", { name: "给助手的消息" }).fill("整理开场和结尾");
+        await page.getByRole("button", { name: "发送", exact: true }).click();
+        await page.getByText("查看分工记录", { exact: true }).click();
+        const task = (title: string) => page.locator("details[data-goal-discussion-task]").filter({ has: page.locator("summary").getByText(title, { exact: true }) });
+        const openTask = (title: string) => task(title).locator("summary").click();
+        for (const item of [first, second, reader]) await openTask(item.title);
+        const undo = (title: string, revision: number) => task(title).getByRole("button", { name: `撤销第 ${revision} 稿的画布改动`, exact: true });
+        expect(await task(reader.title).getByRole("button", { name: /撤销第/ }).count()).toBe(0);
+        const sent = page.waitForRequest(request => request.url().includes("/specialists/"), { timeout: 5000 });
+        await Promise.all([undo(first.title, 1).click({ timeout: 5000 }), sent]);
+        expect(await undo(first.title, 1).isDisabled()).toBe(true);
+        expect(await undo(first.title, 2).isDisabled()).toBe(true);
+        expect(await undo(second.title, 2).isDisabled()).toBe(true);
+        const draft = page.getByRole("textbox", { name: "给助手的消息" });
+        await draft.fill("这一句先留在草稿中");
+        expect(await page.getByRole("button", { name: "发送", exact: true }).isDisabled()).toBe(true);
+        expect(await page.evaluate(() => (window as any).assistantInputFixture.sendIfIdle("s1"))).toBe(false);
+        await page.route("**/assistant/history?**", async route => {
+            const response = await route.fetch();
+            capturedHistory();
+            await heldHistory;
+            await route.fulfill({ response });
+        }, { times: 1 });
+        const stale = page.evaluate(() => (window as any).assistantInputFixture.reloadHistory());
+        await oldHistoryCaptured;
+        releaseUndo();
+        await task(first.title).getByText("第 1 稿的画布改动已撤销", { exact: true }).waitFor();
+        releaseHistory();
+        expect(await stale).toBe(false);
+        expect(await undo(first.title, 1).count()).toBe(0);
+        expect(await undo(first.title, 2).isEnabled()).toBe(true);
+        expect(await undo(second.title, 2).isEnabled()).toBe(true);
+        expect(await draft.innerText()).toBe("这一句先留在草稿中");
+        expect(await page.getByText("开场和结尾已整理。", { exact: true }).isVisible()).toBe(true);
+        expect(await page.evaluate(() => (window as any).assistantInputFixture.changedCanvases())).toEqual(["input-canvas", "input-canvas"]);
+        expect(await page.evaluate(() => (window as any).assistantInputFixture.changedNodes())).toEqual([[], ["old"]]);
+        expect(requests).toEqual([{ path: "/api/assistant/turns/scoped-layout/specialists/layout-first/undo", body: { canvasId: "input-canvas", revision: 1 } }]);
+        await page.reload();
+        await page.getByText("查看分工记录", { exact: true }).click();
+        await openTask(first.title);
+        await task(first.title).getByText("第 1 稿的画布改动已撤销", { exact: true }).waitFor();
+    } finally {
+        releaseUndo();
+        releaseHistory();
+        onGoalChat = undefined;
+        onSpecialistUndo = undefined;
+        turns.length = 0;
+        await page.close();
+    }
+}, 15000);
+
 for (const mode of ["markdown", "zip"] as const) {
     test(`assistant installs ${mode} privately and sends the installed version pin`, async () => {
         running = false; installedSkills = [];
@@ -652,21 +1062,12 @@ test("Super Agent sends an explicit goal and shows live handoffs, dependencies a
         const example = page.getByRole("button", { name: "试试 30 秒短片方案" });
         await example.waitFor();
         const welcome = page.locator(".canvas-team-welcome");
-        const idleAvatars = welcome.locator(".canvas-team-avatar[data-state=idle]");
-        expect(await idleAvatars.locator("img").evaluateAll(images => Promise.all(images.map(async image => {
-            const avatar = image as HTMLImageElement;
+        expect(await welcome.getByRole("button", { name: /打招呼/ }).count()).toBe(0);
+        const idleAvatar = welcome.locator(".canvas-team-avatar[data-state=idle] img");
+        expect(await idleAvatar.evaluate(async (avatar: HTMLImageElement) => {
             await avatar.decode();
             return avatar.naturalWidth / avatar.naturalHeight;
-        })))).toEqual([4, 4, 4]);
-        const beforeGreeting = chats.length;
-        const writerGreeting = welcome.getByRole("button", { name: /编剧/ });
-        await writerGreeting.focus();
-        await writerGreeting.press("Enter");
-        await welcome.locator("[data-role=writer][data-reaction]").waitFor();
-        await welcome.getByRole("button", { name: /导演/ }).click();
-        await welcome.locator("[data-role=director][data-reaction]").waitFor();
-        await page.waitForFunction(() => !document.querySelector(".canvas-team-welcome [data-reaction]"));
-        expect(chats.length).toBe(beforeGreeting);
+        })).toBe(4);
         await example.click();
         const goal = "写一个雨天开场，并交付审读意见";
         await input.fill(goal);
@@ -677,6 +1078,10 @@ test("Super Agent sends an explicit goal and shows live handoffs, dependencies a
         await sessionMenu.click();
         await send.click();
         const liveCard = page.getByRole("region", { name: "专员协作进度" });
+        const liveDispatch = page.getByText("查看分工进度", { exact: true });
+        await liveDispatch.waitFor({ timeout: 5000 });
+        expect(await liveCard.isVisible()).toBe(false);
+        await liveDispatch.click();
         await liveCard.getByText("专员协作中").waitFor();
         const writerSprite = liveCard.locator("summary .canvas-team-avatar[data-role=writer]");
         const runningAnimations = await writerSprite.evaluate(el => el.getAnimations({ subtree: true })
@@ -716,9 +1121,13 @@ test("Super Agent sends an explicit goal and shows live handoffs, dependencies a
         expect(await writerSprite.locator("img").evaluate(facePose)).not.toBe(workingFace);
         await page.emulateMedia({ reducedMotion: "no-preference" });
         finish!();
+        await page.getByText("已经汇总剧本和审读意见。", { exact: true }).waitFor();
+        expect(await liveCard.isVisible()).toBe(false);
+        await page.getByText("查看分工记录", { exact: true }).click();
         await liveCard.getByText("3 / 3 已交付").waitFor();
         await liveCard.getByText("第 2 轮分工").waitFor();
         await page.reload();
+        await page.getByText("查看分工记录", { exact: true }).click();
         await liveCard.getByText("专员交付记录").waitFor();
         expect(await liveCard.locator("summary .canvas-team-avatar[data-state=completed]").count()).toBe(3);
         const historicalAnimations = await writerSprite.evaluate(el => el.getAnimations({ subtree: true })
@@ -758,3 +1167,26 @@ test("Super Agent sends an explicit goal and shows live handoffs, dependencies a
         await page.close();
     }
 }, 40000);
+
+test("verified media displays its rules as passed and has no text revision action", async () => {
+    turns.push({ turnId: "verified-media-turn", userText: "完成港口短片", selectedNodeIds: [], reply: "成片已交付。",
+        toolCalls: [], change: null, proposals: [], error: null, cancelled: false, agentMode: "super",
+        goalTeam: { goal: "完成港口短片", status: "completed", tasks: [{
+            id: "verified-media", role: "editor", title: "十五秒港口成片", instruction: "验收已回填成片", dependsOn: [],
+            version: 1, status: "completed", taskId: "render-task", media: { kind: "video", final: true },
+            reviewHistory: [{ version: 1, source: "rules", verification: "verified", approved: true, feedback: "时长与音轨符合要求。" }],
+        }] },
+    });
+    const page = await browser.newPage();
+    try {
+        await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
+        await page.locator('[data-goal-discussion-turn="verified-media-turn"]').getByText("查看分工记录", { exact: true }).click();
+        await page.getByText("十五秒港口成片", { exact: true }).click();
+        const details = page.locator(".canvas-team-task").filter({ hasText: "十五秒港口成片" });
+        await details.getByRole("region", { name: "十五秒港口成片的媒体验收记录" }).getByText("第 1 稿 · 通过").waitFor();
+        expect(await details.getByRole("button", { name: "修改并复检" }).count()).toBe(0);
+    } finally {
+        turns.splice(turns.findIndex(turn => turn.turnId === "verified-media-turn"), 1);
+        await page.close();
+    }
+}, 20000);

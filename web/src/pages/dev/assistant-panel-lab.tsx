@@ -72,6 +72,8 @@ function stubController(open: boolean, setOpen: (next: boolean) => void, width: 
         reloadHistory: async () => true,
         pendingUserText: null,
         pendingAgentMode: undefined,
+        pendingGoalRevision: undefined,
+        activeTurnId: undefined,
         goalTeam: undefined,
         pendingContinuationId: null,
         pendingSelectedNodeIds: [],
@@ -104,10 +106,12 @@ function stubController(open: boolean, setOpen: (next: boolean) => void, width: 
         retryLast: noop,
         dismissError: noop,
         startNewSession: asyncNoop,
-        activateSession: asyncNoop,
+        activateSession: async () => true,
+        viewSession: async () => true,
         deleteSession: async () => true,
         handleDeleteSession: async () => true,
         undoTurn: asyncNoop,
+        undoSpecialist: asyncNoop,
         restartHost: asyncNoop,
     };
 }

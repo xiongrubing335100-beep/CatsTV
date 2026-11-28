@@ -242,9 +242,11 @@ BeefTV 官方算力视频模型的控件与校验使用 `/v1/models` 下发的 `
 
 ### 助手回合归属
 
-`POST /assistant/chat` 可传 `agentMode: "super"` 与文字目标，启用当前回合的专员协作。省略此字段沿用普通对话。`permissionMode` 独立控制画布操作权限。协作进行时，`lifecycle` 事件的 `goalTeam` 快照包含目标、协作状态和按计划排列的 `tasks`。每项任务包含 `id`、`role`、`title`、`instruction`、`dependsOn` 和 `status`，运行中的 `reviewing`、`revising` 分别表示独立验收和退回修改。任务版本在 `version`，实际使用的上游稿次在 `dependencyVersions`，逐稿记录在 `reviewHistory`（每项含 `version`、`approved`、`feedback`）。通过后可读 `output`，失败时可读 `error`。旧轮次缺少审核记录时不会标记为已验收。
+`POST /assistant/chat` 可传 `agentMode: "super"` 与文字目标，启用当前回合的目标模式。省略此字段沿用普通对话。`permissionMode` 独立控制画布操作权限。主助手可以直接执行目标，也可以按需派工。仅在派工后返回 `goalTeam` 协作快照，直接完成的回合通过 `turn_end` 返回结果。协作进行时，`lifecycle` 事件的 `goalTeam` 包含目标、协作状态和任务列表。每项任务包含 `id`、`role`、`title`、`instruction`、`dependsOn` 和 `status`，运行中的 `reviewing`、`revising` 分别表示独立验收和退回修改。任务版本在 `version`，实际使用的上游稿次在 `dependencyVersions`，逐稿记录在 `reviewHistory`（每项含 `version`、`approved`、`feedback`）。通过后可读 `output`，失败时可读 `error`。旧轮次缺少审核记录时不会标记为已验收。
 
 同会话定点修订使用 `agentMode: "super"` 和 `goalRevision: {sourceTurnId, taskIds}`。主助手重开变更任务及其依赖后代，无关分支复用已审核版本。结束事件 `turn_end` 和 `GET /assistant/history` 的对应轮次保留协作快照，进行中的快照位于 `active.goalTeam`。协作完成表示专员已交付文字；画布写入和生成仍以原有业务回执为准。
+
+节点交接同时传 `agentMode: "super"`、单项 `selectedNodeIds` 和 `nodeHandoff`。可交接 `text`、`markdown`、`image`、`video` 和 `audio` 节点。宿主将写入限制在原节点的正文或生成设置，并允许为原媒体节点添加参考和准备待确认生成单。澄清后可用同一节点继续。独立子会话补充时使用 `goalRevision: {sourceTurnId, taskIds, scope: "task"}`，其中 `taskIds` 只含当前任务。绑定媒体节点的子任务可以修改原卡草稿，生成方案在主对话中准备和确认。
 
 当成功的画布写入回执能将一个文本节点唯一对应到已验收的原稿，`goalTeam.nodeBindings` 记录其 `nodeId`、`taskId` 和 `version`。手动保存该节点后，画布发送单任务修订，并在 `goalRevision.editedNode` 中提供 `{nodeId, taskId}`。宿主校验原会话、任务版本和节点绑定，从当前画布读取正文，交给独立自检。对应的依赖任务随后使用新的已验收稿。
 
@@ -288,6 +290,14 @@ BeefTV 官方算力视频模型的控件与校验使用 `/v1/models` 下发的 `
 `BEEFTV_AGENT_MAX_TOOL_STEPS_PER_TURN`），按轮独立计数、下一轮从零开始；总预算
 `BEEFTV_AGENT_TOTAL_REQUEST_BUDGET` 默认关闭，只有显式配置才启用。
 
+Super Agent 的专员与独立质检共享独立的单轮请求预算，已启用的总预算仍覆盖主 Agent、专员和质检。专员默认每批最多 8 项、单个目标最多 12 项、同时处理 2 项、每个任务最多 3 稿，单次模型输出最多 4000 token，并受所选模型的上限约束。宿主支持用 `BEEFTV_AGENT_GOAL_MAX_TASKS`、`BEEFTV_AGENT_GOAL_MAX_TOTAL_TASKS`、`BEEFTV_AGENT_GOAL_MAX_CONCURRENCY`、`BEEFTV_AGENT_GOAL_MAX_ATTEMPTS`、`BEEFTV_AGENT_GOAL_MAX_TOKENS` 覆盖对应设置。默认请求预算按目标任务上限和稿次上限计算，每稿预留出稿、质检和一次格式修复的请求，可用 `BEEFTV_AGENT_GOAL_MAX_REQUESTS_PER_TURN` 指定上限。
+
+`goal_team_run` 可在 `tasks[].acceptance` 声明分镜时间码及总时长容差、必填字段、字数，以及带唯一 ID 的定性检查项。确定性预检在独立质检之前执行，失败会记录具体规则和位置并退回当前稿。独立质检返回 `pass`、`reasons` 和 `unchecked`，后者记录未核实的检查 ID 与原因。定性检查默认必验。必验项未核实时暂停该交付及其下游，单独的可选项未核实时可继续交接。每稿记录 `verification: verified | unchecked | failed`，`approved` 表示实际放行状态。`BEEFTV_AGENT_GOAL_REVIEWER_MODEL` 可指定当前渠道的独立质检模型 ID，未设时使用本轮模型。
+
+首次交付 1 至 8 镜的已验收分镜，可调用 `goal_delivery_save_script`，传入 `taskId` 和 `revision`。宿主使用已验收的 `rows` 创建节点，读回校验后绑定。同一任务稿次重试沿用原操作或返回已绑定节点。其他交付通过相关画布工具写入，再用 `goal_delivery_bind` 提交任务 ID、节点 ID、节点类型和已验收稿次。绑定成功才记录 `deliveryRef`，包含 `nodeId`、`kind` 和 `revision`，支持 `text`、`markdown` 与 `script`。超过 8 镜可通过分镜行工具分批写入。返工在原节点绑定新稿次，只更新受影响的交付与依赖，独立任务继续沿用既有稿次。明确要求写入画布的交付缺少当前稿次绑定时，回合会报告对应交付仍待落地。已有历史绑定仍可读取，撤销后从当前有效记录恢复复检来源。
+
+后台媒体续跑沿用来源回合的助手模式。Super Agent 的续跑可通过历史回合中的 `goalSourceTurnId` 找到原协作目标的来源。已绑定节点上的手工稿被退回或审核中断时，任务带 `manualDraftNeedsReview: true`、已有质检意见或原因，同一节点再次保存可复检。
+
 ### 外部客户端连接
 
 桌面设置的「外部 Agent」提供 Codex、Claude Code、Claude Desktop、Cursor 及其他 MCP 客户端的接入配置。桌面原生形态对 Claude Code 和 Codex 提供一键接入：`POST /agent-clients/integrations` 签发客户端凭据，把 token 写到 `<数据目录>/agent-clients/<kind>.token`（0600；Windows 放在当前用户数据目录并沿用其访问控制），再调用本机已安装的官方命令行（`claude mcp add ... --scope user`、`codex mcp add ...`）写入配置和 BeefTV 画布技能。传给对方的是 `BEEFTV_CLIENT_TOKEN_FILE`，token 不进入命令行参数。`DELETE /agent-clients/integrations/:kind` 先吊销凭据、删除 token 文件，再尝试移除对方条目；remove 失败时仍返回成功并附带 `warning`。后端不直接改写 Agent 配置文件；找不到可用命令行或预检不通过时返回明确的未检测/不可接入状态，手动配置仍可从页面取得。`GET /agent-clients` 在桌面形态额外返回 `integrations` 状态（含 `needsRetry`），状态以凭据登记里未吊销的 `origin = one-click:<kind>` 凭据为准；接入记录（`agent-clients/integrations.json`）只保存 token 路径和接入时间等辅助信息，读不出或与登记不符时显示需要重试，但不会让有效凭据从界面消失。这两个写路由只在桌面组合根注册，Web/服务端形态不提供。同一客户端的接入与断开串行执行；凭据来源记录在登记表的 `origin` 字段，显示名称不参与识别。Claude Desktop 使用开发者设置中的 `mcpServers` JSON；手动配置的 Claude Code 使用终端命令，Windows 命令需在 PowerShell 运行。保留其他 MCP 服务配置，连接时保持 BeefTV 开启。
@@ -326,6 +336,16 @@ Windows 的运行地址描述文件位于用户目录的 `.beeftv/runtime/`，�
 `GET /assistant/history` 在存在尚未结算但因模型配置暂不可恢复的活动回合时，返回可选的 `pausedTurnReason`（`"model_unavailable_for_resume" | "turn_model_frozen" | "model_not_configured"`），并将该回合临时投影进 `turns`（`active: null`），不改写磁盘上的活动记录；待原模型恢复可用后再次读取历史即可无缝续跑，前端在检测到 `/assistant/status` 模型可用性或当前模型标识变化时也会自动重新读取历史。未指定 `sessionId` 的只读历史与会话列表查询遇到损坏会话或损坏指针文件时在内存计算中自动跳过并回退有效会话；显式指定已损坏 Durable `sessionId` 的请求返回 HTTP 409（`reason: "corrupt_session_manifest" | "durable_version_mismatch"`），指针文件因权限或 I/O 暂不可读时返回 HTTP 503（`reason: "session_pointer_unavailable"`）。
 
 `GET /assistant/history` 的每个轮次包含 `undone`，从当前用户和画布的持久化撤销回执读取。页面重开后仍显示已撤销；回执不存在或不属于该用户/画布时不泄露其状态。
+
+Super Agent 按目标为任务命名，并发送 `TaskBrief`，包含目标、交付要求、验收项、已验收的上游版本与可用工具。`TaskResult` 返回交付正文、自检记录和已核实的引用。新任务可省略内部 `role`，普通任务最多只读画布，声明媒体和目标节点的任务可以出具待确认生成单，显式使用 `layout` 的任务可移动或对齐节点。历史记录里的 `role` 继续用于恢复权限和回执。每次工具调用都占用本轮协作预算，单次专员执行最多使用 6 个工具步骤。
+
+排版写入通过同一操作桥串行提交，在操作事务内保存角色、任务 ID、稿次、依赖版本和位置变化。`GET /assistant/history` 与流式 `turn_end` 读取 Go 保存的 `specialistWrites`。`POST /assistant/turns/:turnId/specialists/:taskId/undo` 接收 `{ canvasId, revision }`，其中 `revision` 为专员稿次。撤销只恢复该稿次改过的坐标，返回画布当前 `revision`、`restoredNodeIds` 和更新后的 `specialistWrites`。原位置已被后续编辑覆盖，或者较晚的专员仍占用同一个坐标轴时，返回 HTTP 409。
+
+同轮存在专员生成单时只保留首张待确认单，重复调用使用原操作 ID，不同提案返回 HTTP 409，`reason=proposal_already_pending`。历史和结算事件从 Go 写入的操作回执恢复生成单及其 `specialist`。用户确认时，Go 复核冻结的生成目标、模型设置和首批实际使用的参考素材。同轮其他专员可以继续落地正文和排版，节点位置变化不会改变已保存的生成输入。
+
+多媒体目标通过 `awaitingApproval` 和 `awaitingMedia` 区分待确认与生成、取回或回填中的任务。已保存的画布节点与后端 `taskId` 匹配后，检查声明的时长、宽高比、分辨率和音轨。缺少规则、媒体事实或定性验收证据时标记为 `unchecked`，暂停依赖步骤和成片。本地成片沿用时间线渲染及节点绑定，续跑时复核原回合保存的渲染回执。上游版本或任务改变后，当前成片需要重新交付。
+
+`GET /assistant/turns/:turnId/production-status?canvasId=…` 返回当前画布的专员生成单及各目标的 `nodeId`、可选 `taskId`、标准任务 `outcome`、媒体验收结果和 `retryAllowed`。工作区所有者确认后，可以调用 `POST /assistant/turns/:turnId/proposals/:proposalId/retry`，提交 `{ canvasId, taskId }`。后端只替换这一个仍可重试的失败任务，重复确认返回同一张替换任务回执，保留已成功目标，并在新结果回填后从原计划继续。可取回的结果沿用原任务。
 
 `GET /assistant/history` 的轮次与流式 `turn_end` 还包含 `proposalsInvalidated: boolean`，只投影该轮既有的 `ContinuationInvalidated` 持久意图标记，不新增提案状态存储。宿主提供的同名字段会被丢弃；回执不存在或不属于当前用户/画布时省略。新用户消息、停止或切换会话等使旧意图失效；`/assistant/steer` 补充当前要求不会自行使其失效。页面据此将未开始的旧提案显示为“已失效”，保留已提交任务的进度和结果。发送期间暂停生成入口，消息结束后读取历史回执再开放有效提案；读取失败时保留内容并等待用户重新读取，不用时间或最新轮次猜测有效性。
 

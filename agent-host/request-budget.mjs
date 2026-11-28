@@ -24,6 +24,11 @@ export function createTurnBudget({ maxRequests = 0, maxToolSteps = 0 } = {}) {
 export function spendModelRequest(budget) {
   if (!budget) return { allowed: true };
   if (budget.maxRequests > 0 && budget.requests >= budget.maxRequests) {
+    if (budget.scope === 'goal') return {
+      allowed: false,
+      reason: "goal_request_budget_exhausted",
+      message: `这一轮的专员与质检请求达到上限（${budget.maxRequests}），请在新一轮继续未完成的任务`,
+    };
     return {
       allowed: false,
       reason: "turn_request_budget_exhausted",
@@ -37,6 +42,11 @@ export function spendModelRequest(budget) {
 export function spendToolStep(budget) {
   if (!budget) return { allowed: true };
   if (budget.maxToolSteps > 0 && budget.toolSteps >= budget.maxToolSteps) {
+    if (budget.scope === 'goal') return {
+      allowed: false,
+      reason: 'goal_tool_step_budget_exhausted',
+      message: `这一轮的专员与质检工具步骤达到上限（${budget.maxToolSteps}），请在新一轮继续未完成的任务`,
+    };
     return {
       allowed: false,
       reason: "turn_tool_step_budget_exhausted",

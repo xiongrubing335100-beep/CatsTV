@@ -133,6 +133,8 @@ export type AssistantProductionProposalParts = {
     header: string;
     targetLines: string[];
     footer: string;
+    confirmLabel: string;
+    detailsLabel: string;
 };
 
 const PROPOSAL_PARAMETER_LABELS: Record<string, string> = {
@@ -197,21 +199,44 @@ export function assistantOrderTargetLines(proposal: AssistantGenerationProposal,
     return targets.map((t) => formatProposalTargetLine(t, targets, proposal.model, awaitingConfirmation));
 }
 
-/** 拆出整片方案的概览、逐项明细与确认提示，供卡片默认收起明细、按需展开。 */
+const SINGLE_TARGET_MEDIA = {
+    image: { label: "图片", unit: "张", detailsLabel: "查看图片提示词与参数" },
+    video: { label: "视频", unit: "段", detailsLabel: "查看视频提示词与参数" },
+    audio: { label: "音频", unit: "段", detailsLabel: "查看音频文本与参数" },
+} satisfies Record<ProposalTargetLike["kind"], { label: string; unit: string; detailsLabel: string }>;
+
+export function singleAssistantProductionTarget(targets?: NonNullable<AssistantGenerationProposal["production"]>["targets"]) {
+    if (!Array.isArray(targets) || targets.length !== 1) return undefined;
+    const [target] = targets;
+    if (Number(target.parameters?.count ?? 1) !== 1) return undefined;
+    if (target.kind === "image" && (target.parameters?.seedreamMode === "layers" || Number(target.parameters?.seedreamMaxImages ?? 1) > 1)) return undefined;
+    return target;
+}
+
+/** 拆出制作方案的概览、逐项明细与确认提示，供卡片按需展开。 */
 export function assistantProductionProposalParts(
     proposal: AssistantGenerationProposal,
     awaitingConfirmation = true,
 ): AssistantProductionProposalParts | null {
     if (!proposal.production) return null;
     const targets = Array.isArray(proposal.production.targets) ? proposal.production.targets : [];
+    const singleTarget = singleAssistantProductionTarget(targets);
+    const singleMedia = singleTarget ? SINGLE_TARGET_MEDIA[singleTarget.kind] : undefined;
     const images = targets.filter(t => t.kind === "image").length;
     const videos = targets.filter(t => t.kind === "video");
     const audio = targets.filter(t => t.kind === "audio");
     const priceSummary = awaitingConfirmation ? proposal.production.estimate?.text : "";
-    const header = `整片制作方案：${images} 张图片、${videos.length} 段视频、${audio.length} 段配音${priceSummary ? `\n${priceSummary}` : ""}`;
+    const title = singleMedia ? `${singleMedia.label}生成方案` : `整片制作方案：${images} 张图片、${videos.length} 段视频、${audio.length} 段配音`;
     const targetLines = targets.map((t) => formatProposalTargetLine(t, targets, proposal.model, awaitingConfirmation));
-    const footer = awaitingConfirmation ? "确认后按此方案生成素材，并自动完成声音、字幕和剪辑（可点击下方按钮或直接发送「确认」开始）。素材按所选渠道计费；失败后确认新方案重新生成也会重新计费，新增或修改生成内容时会重新确认。" : "";
-    return { header, targetLines, footer };
+    const confirmationNotice = singleMedia ? `确认后生成这${singleMedia.unit}${singleMedia.label}，按所选渠道计费。`
+        : "确认后按此方案生成素材，并自动完成声音、字幕和剪辑（可点击下方按钮或直接发送「确认」开始）。素材按所选渠道计费；失败后确认新方案重新生成也会重新计费，新增或修改生成内容时会重新确认。";
+    return {
+        header: priceSummary ? `${title}\n${priceSummary}` : title,
+        targetLines,
+        footer: awaitingConfirmation ? confirmationNotice : "",
+        confirmLabel: singleMedia ? `确认生成${singleMedia.label}` : "确认并制作整片",
+        detailsLabel: singleMedia?.detailsLabel ?? `查看 ${targetLines.length} 项镜头与提示词明细`,
+    };
 }
 
 /** 提议可能来自自建渠道，不能把所有费用都归到 BeefTV 官方算力。没有后端估算的旧提议仍显示渠道单价。 */

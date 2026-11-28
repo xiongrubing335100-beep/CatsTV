@@ -110,6 +110,9 @@ test('bundled runtime, locked dependencies, and paths with spaces', () => {
     expect(existsSync(path.join(destination, 'model-transport-error.mjs'))).toBe(true);
     expect(existsSync(path.join(destination, 'durable-turn-projection.mjs'))).toBe(true);
     expect(existsSync(path.join(destination, 'durable-extensions.mjs'))).toBe(true);
+    expect(existsSync(path.join(destination, 'goal-node-scope.mjs'))).toBe(true);
+    expect(existsSync(path.join(destination, 'goal-storyboard.mjs'))).toBe(true);
+    expect(existsSync(path.join(destination, 'goal-text-review.mjs'))).toBe(true);
     expect(existsSync(path.join(destination, 'plugin-packages.mjs'))).toBe(true);
     expect(existsSync(path.join(destination, 'business-progress.mjs'))).toBe(true);
     expect(existsSync(path.join(destination, 'canvas-write-view.mjs'))).toBe(true);
@@ -199,7 +202,10 @@ test('packaged server starts with local imports and makes zero model requests', 
     expect(health.api).toBe('openai-completions');
     expect(health.baseUrl).toBe(providerURL);
     expect(health.operations).toBe(1);
-    expect(health.requests).toEqual({ dispatched: 0, perTurnRequests: 40, perTurnToolSteps: 40, lifetimeBudget: 0, lifetimeUsed: 0 });
+    expect(health.requests).toEqual({
+      dispatched: 0, perTurnRequests: 40, perTurnToolSteps: 40,
+      perTurnGoalRequests: 108, perTurnGoalToolSteps: 216, lifetimeBudget: 0, lifetimeUsed: 0,
+    });
     expect(modelRequests).toBe(0);
     expect(requests).toEqual([
       { method: 'GET', path: '/api/ops', host: 'test-host' },

@@ -49,8 +49,8 @@ export function canvasLodHitTest<T extends Pick<CanvasNodeData, "id" | "position
 }
 
 /** object-fit: contain inside a node box. */
-export function canvasLodContainRect(box: { x: number; y: number; width: number; height: number }, sourceWidth: number, sourceHeight: number, fill = false) {
-    if (fill || !(sourceWidth > 0) || !(sourceHeight > 0)) return box;
+export function canvasLodContainRect(box: { x: number; y: number; width: number; height: number }, sourceWidth: number, sourceHeight: number) {
+    if (!(sourceWidth > 0) || !(sourceHeight > 0)) return box;
     const ratio = Math.min(box.width / sourceWidth, box.height / sourceHeight);
     const width = sourceWidth * ratio;
     const height = sourceHeight * ratio;

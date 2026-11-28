@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router";
 
 import { projectPreviewMedia, projectPreviewMediaCandidates } from "@/components/canvas/canvas-project-card";
 import * as workspaceProject from "@/lib/canvas/canvas-workspace-project";
+import { HomeDashboard } from "@/pages/home/home-dashboard";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import { readStyleSheet } from "./helpers/app-styles";
 
@@ -54,10 +58,17 @@ describe("project library covers", () => {
         expect(css).not.toContain(".canvas-project-empty-image { width: 64px; height: 48px;");
     });
 
-    test("home recents use the same complete project preview as the library", () => {
-        const home = readFileSync(new URL("../src/pages/home/index.tsx", import.meta.url), "utf8");
-        const dashboard = readFileSync(new URL("../src/pages/home/home-dashboard.tsx", import.meta.url), "utf8");
-        expect(home).toContain("previewNodesForWorkspaceProject(localProjects, project.id)");
-        expect(dashboard).toContain("<ProjectPreview project={{ id: project.id, nodes: project.previewNodes }}");
+    test("home resume links to the recently edited canvas inside its project", () => {
+        const date = "2026-01-02";
+        const home = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(HomeDashboard, {
+            loading: false,
+            projects: [{
+                id: "child", workspaceProjectId: "root", title: "码头", createdAt: date, updatedAt: date, revision: 1,
+                nodeCount: 1, previewNodes: [node("镜头", CanvasNodeType.Text)],
+            }],
+        })));
+        expect(home).toContain('aria-label="打开码头"');
+        expect(home.match(/href="\/canvas\/child"/g)).toHaveLength(2);
+        expect(home).toContain("上次那张画布");
     });
 });

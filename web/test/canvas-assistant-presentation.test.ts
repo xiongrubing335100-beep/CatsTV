@@ -9,6 +9,7 @@ import {
     assistantLifecycleText,
     assistantTurnCanContinue,
     assistantFailedActionText,
+    assistantProductionProposalParts,
     assistantProposalText,
     assistantProposalProgress,
     appendAssistantDraft,
@@ -17,7 +18,7 @@ import {
 } from "@/pages/canvas/canvas-assistant-copy";
 import { ASSISTANT_DEFAULT_WIDTH, ASSISTANT_MAX_WIDTH, ASSISTANT_MIN_WIDTH, clampAssistantWidth, dismissedProposalKey, resolveCanvasRightPanel } from "@/pages/canvas/use-canvas-assistant";
 import { createCanvasRun, isAssistantProviderUnreadyReason, shouldAutoLoadHistory } from "@/pages/canvas/canvas-assistant-recovery";
-import type { AssistantTurnChange } from "@/services/api/agent-assistant";
+import type { AssistantGenerationProposal, AssistantTurnChange } from "@/services/api/agent-assistant";
 import { CanvasNodeType, type CanvasNodeData, type CanvasNodeMetadata } from "@/types/canvas";
 import { removeCanvasNodes } from "@/lib/canvas/canvas-project-domain";
 import { generationTaskMetadata } from "@/lib/canvas/canvas-project-generation";
@@ -143,12 +144,53 @@ describe("撤销失败原因映射", () => {
 });
 
 describe("付费生成确认", () => {
-    test("整片单图显示将要提交的 Seedream 选项", () => {
-        const text = assistantProposalText({ proposalId: "p", kind: "image", nodeIds: ["a"], model: "seedream", modelKey: "custom::seedream", production: { targets: [{ nodeId: "a", title: "首帧", kind: "image", modelKey: "custom::seedream", prompt: "花店", parameters: { count: "1", seedreamOutputFormat: "jpeg", seedreamOptimize: "fast", seedreamWatermark: "true" }, referenceNodeIds: [] }] } });
+    const target = { nodeId: "a", title: "首帧", kind: "image" as const, modelKey: "custom::seedream", prompt: "花店",
+        parameters: { count: "1", seedreamOutputFormat: "jpeg", seedreamOptimize: "fast", seedreamWatermark: "true" }, referenceNodeIds: [] };
+    const imagePlan: AssistantGenerationProposal = { proposalId: "p", kind: "image", nodeIds: ["a"], model: "seedream", modelKey: "custom::seedream", production: { targets: [target] } };
+
+    test("单图方案显示单图确认按钮和将要提交的 Seedream 选项", () => {
+        const text = assistantProposalText(imagePlan);
+        expect(assistantProductionProposalParts(imagePlan)).toMatchObject({
+            header: "图片生成方案", confirmLabel: "确认生成图片", detailsLabel: "查看图片提示词与参数",
+            footer: "确认后生成这张图片，按所选渠道计费。",
+        });
         expect(text).toContain("图片格式：JPEG");
         expect(text).toContain("提示词优化：快速");
         expect(text).toContain("图片水印：开启");
         expect(text).not.toContain("seedreamOptimize");
+        expect(text).not.toContain("自动完成声音、字幕和剪辑");
+    });
+    test("单视频方案显示视频确认按钮和将要提交的视频规格", () => {
+        const video = { ...target, title: "港口镜头", kind: "video" as const, modelKey: "custom::video",
+            parameters: { count: "1", seconds: "5", vquality: "720p", generateAudio: "false" } };
+        const proposal: AssistantGenerationProposal = { ...imagePlan, kind: "video", model: "video", modelKey: video.modelKey,
+            production: { targets: [video] } };
+        expect(assistantProductionProposalParts(proposal)).toMatchObject({
+            header: "视频生成方案", confirmLabel: "确认生成视频", detailsLabel: "查看视频提示词与参数",
+            footer: "确认后生成这段视频，按所选渠道计费。",
+        });
+        expect(assistantProposalText(proposal)).toContain("时长（秒）：5 · 分辨率：720p");
+        expect(assistantProductionProposalParts(proposal, false)?.footer).toBe("");
+    });
+    test("单音频方案显示音频确认按钮和本次朗读内容", () => {
+        const audio = { ...target, title: "港口旁白", kind: "audio" as const, modelKey: "custom::speech", prompt: "雾灯亮着，等晚归的人。",
+            parameters: { audioVoice: "alloy", audioFormat: "mp3" } };
+        const proposal: AssistantGenerationProposal = { ...imagePlan, kind: "audio", model: "speech", modelKey: audio.modelKey,
+            production: { targets: [audio] } };
+        expect(assistantProductionProposalParts(proposal)).toMatchObject({
+            header: "音频生成方案", confirmLabel: "确认生成音频", detailsLabel: "查看音频文本与参数",
+            footer: "确认后生成这段音频，按所选渠道计费。",
+        });
+        expect(assistantProposalText(proposal)).toContain("台词：雾灯亮着，等晚归的人。");
+        expect(assistantProductionProposalParts(proposal, false)?.footer).toBe("");
+    });
+    test("整片和多张图片的方案不使用单图按钮", () => {
+        for (const targets of [[target, { ...target, nodeId: "b", kind: "video" as const }],
+            [{ ...target, parameters: { ...target.parameters, count: "2" } }]]) {
+            const parts = assistantProductionProposalParts({ ...imagePlan, production: { targets } });
+            expect(parts?.header).toStartWith("整片制作方案");
+            expect(parts?.confirmLabel).toBe("确认并制作整片");
+        }
     });
     test("说清数量、用哪个模型、谁扣款", () => {
         const text = assistantProposalText({ proposalId: "p1", kind: "image", nodeIds: ["a", "b"], model: "seedream-4", modelKey: "ch::seedream-4", note: "" });

@@ -3,6 +3,7 @@ import { App } from "antd";
 import { getAssistantHistory, listAssistantSessions } from "@/services/api/agent-assistant";
 import { getActiveUserScope, scopedLocalStorage } from "@/lib/user-scope";
 import type { CanvasNodeData } from "@/types/canvas";
+import { withDeliveryUndoState } from "./canvas-delivery-reviews";
 import { findGoalTextEdit, replacePendingEdit, resolvePendingEdit, type PendingGoalTextEdit } from "./canvas-goal-text-edit";
 import type { CanvasAssistantController } from "./use-canvas-assistant";
 
@@ -51,7 +52,7 @@ export function useCanvasGoalTextEdit(canvas: string, assistant: CanvasAssistant
             const active = inFlight.current?.canvas === canvas ? inFlight.current.edit : null;
             const previous = [...queue, ...(active ? [active] : [])].find(item => item.nodeId === nodeId && item.after === before);
             let sessionId = history.sessionId;
-            let revision = findGoalTextEdit(history.turns, canvas, nodeId, before);
+            let revision = findGoalTextEdit(withDeliveryUndoState(history.turns, origin.assistant.turnStatus), canvas, nodeId, before);
             let sessionTitle = "";
             if (!revision && previous) {
                 sessionId = previous.sessionId;
@@ -73,8 +74,8 @@ export function useCanvasGoalTextEdit(canvas: string, assistant: CanvasAssistant
                 }
             }
             if (!revision || !sessionId || namespace !== getActiveUserScope()) return;
-            if (!after.trim() || after.length > 6000) {
-                message.info("文本已保存。当前内容超出专员单稿可审核的范围，请在原目标对话中调整分工。");
+            if (!after.trim()) {
+                message.info("文本已保存。当前正文为空，可从原目标对话继续复检。");
                 return;
             }
             store(canvas, replacePendingEdit(pending(canvas), { sessionId, revision, nodeId, before, after }));
@@ -99,7 +100,7 @@ export function useCanvasGoalTextEdit(canvas: string, assistant: CanvasAssistant
         if (!edit) return;
         const rest = queue.filter(item => item !== edit);
         const node = nodes.current.find(item => item.id === edit.nodeId);
-        const dispatch = resolvePendingEdit(assistant.turns, canvas, edit);
+        const dispatch = resolvePendingEdit(withDeliveryUndoState(assistant.turns, assistant.turnStatus), canvas, edit);
         if (node?.metadata?.content !== edit.after || dispatch.state !== "ready") {
             store(canvas, rest);
             if (dispatch.state === "stale" && node?.metadata?.content === edit.after) {

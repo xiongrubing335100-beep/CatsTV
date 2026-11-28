@@ -7,6 +7,8 @@ import (
 )
 
 func registerCanvasEditOps(r *Registry) {
+	r.Register(Op{ID: "canvas.nodes.align", Summary: "按第一个节点的横坐标或纵坐标对齐选中节点", Scope: ScopeCanvas, AssistantCanvas: true, SpecialistOnly: true, ReplaySafe: true,
+		Params: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"canvasId":{"type":"string"},"expectedRevision":{"type":"integer"},"nodeIds":{"type":"array","minItems":2,"uniqueItems":true,"items":{"type":"string"}},"axis":{"type":"string","enum":["x","y"]}},"required":["canvasId","expectedRevision","nodeIds","axis"]}`), Handler: alignCanvasNodes})
 	for _, action := range []struct{ id, summary, properties, required string }{
 		{"canvas.node.move", "移动节点位置", `"nodeId":{"type":"string"},"position":{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"]}`, `"nodeId","position"`},
 		{"canvas.node.delete", "移除画布节点及连线", `"nodeId":{"type":"string"}`, `"nodeId"`},

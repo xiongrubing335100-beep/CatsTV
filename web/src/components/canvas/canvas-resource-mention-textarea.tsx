@@ -269,10 +269,18 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
     useLayoutEffect(() => {
         if (!caretRequest || handledCaretKeyRef.current === caretRequest.key) return;
         handledCaretKeyRef.current = caretRequest.key;
-        pendingSelectionRef.current = caretRequest.offset;
         onSelectionRangeChange?.({ start: caretRequest.offset, end: caretRequest.offset });
+        const activeSurface = editorRef.current ?? textareaRef.current;
+        if (activeSurface && document.activeElement === activeSurface) {
+            // Apply the cursor before the next keystroke, even if the next animation frame is delayed.
+            cancelPendingFocusFrame();
+            pendingSelectionRef.current = null;
+            focusMentionEditorSurface(editorRef.current, textareaRef.current, caretRequest.offset);
+            return;
+        }
+        pendingSelectionRef.current = caretRequest.offset;
         focusEditor(caretRequest.offset);
-    }, [caretRequest, onSelectionRangeChange]);
+    }, [cancelPendingFocusFrame, caretRequest, onSelectionRangeChange]);
 
     const closeMention = () => {
         setMention(null);

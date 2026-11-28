@@ -250,6 +250,7 @@ test("没有保存字号时，从放大编辑器首次调整也与节点保持�
         const dialog = page.getByRole("dialog");
         const expanded = dialog.getByRole("textbox", { name: "图片提示词" });
         expect(await expanded.evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBe(before);
+        await dialog.getByRole("button", { name: "更多工具" }).click();
         await dialog.getByRole("button", { name: "放大提示词字号" }).click();
         expect(await expanded.evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBe(before + 2);
         expect(await compact.evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBe(before + 2);
@@ -269,6 +270,7 @@ for (const dark of [false, true]) {
                 const editor = panel.getByRole("textbox", { name: "图片提示词" });
                 await editor.waitFor();
                 const prompt = await page.getByTestId("prompt-value").textContent();
+                await panel.getByRole("button", { name: "更多工具" }).click();
                 for (let i = 0; i < 6; i++) await panel.getByRole("button", { name: "放大提示词字号" }).click();
                 expect(await editor.evaluate(element => getComputedStyle(element).fontSize)).toBe("24px");
                 expect(await page.getByTestId("config-composer").locator("[contenteditable]").evaluate(element => getComputedStyle(element).fontSize)).toBe("24px");
@@ -283,7 +285,7 @@ for (const dark of [false, true]) {
                 expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
                 if (process.env.BEEFTV_FONT_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.BEEFTV_FONT_SCREENSHOT_DIR}/prompt-font-${dark ? "dark" : "light"}-${width}.png` });
                 await page.reload();
-                await panel.getByRole("button", { name: "放大提示词字号" }).waitFor();
+                await panel.getByRole("button", { name: "更多工具" }).click();
                 expect(await editor.evaluate(element => getComputedStyle(element).fontSize)).toBe("24px");
                 for (let i = 0; i < 2; i++) await panel.getByRole("button", { name: "放大提示词字号" }).click();
                 expect(await panel.getByRole("button", { name: "放大提示词字号" }).isDisabled()).toBe(true);
@@ -297,17 +299,19 @@ for (const dark of [false, true]) {
 }
 
 for (const mode of ["image", "video", "audio", "text"] as const) {
-    test(`生成框各区默认字号一致：${mode}`, async () => {
+    test(`生成框默认精简，更多工具中可调整字号：${mode}`, async () => {
         const page = await browser.newPage({ viewport: { width: 1000, height: 720 }, deviceScaleFactor: 2 });
         try {
             await page.goto(new URL(`?theme=dark&mode=${mode}`, server.url).href);
             const panel = page.getByTestId("node-panel").locator(".canvas-node-composer-type");
             const editor = panel.getByRole("textbox");
             const model = panel.getByRole("button", { name: { image: "gpt-image-2", video: "Seedance 2.0 Fast", audio: "tts-1", text: "gpt-4o" }[mode] });
+            const more = panel.getByRole("button", { name: "更多工具" });
+            expect(await more.getAttribute("aria-expanded", { timeout: 2500 })).toBe("false");
+            expect(await panel.getByRole("group", { name: "提示词字号" }).isVisible()).toBe(false);
+            expect(await panel.getByRole("button", { name: "预设", exact: true }).isVisible()).toBe(false);
+            expect(await panel.getByRole("button", { name: "点选连线引用" }).isVisible()).toBe(true);
             const controls = [
-                panel.getByRole("button", { name: "预设", exact: true }),
-                panel.getByText("点选连线", { exact: true }),
-                panel.locator('output[aria-label="当前提示词字号"]'),
                 model.locator(".truncate"),
                 mode === "text" ? panel.getByRole("spinbutton", { name: "文本生成份数" }) : panel.getByRole("button", { name: /^高级设置/ }),
                 ...(mode === "text" ? [] : [panel.getByTestId("generation-cost-badge").locator("span")]),
@@ -326,9 +330,14 @@ for (const mode of ["image", "video", "audio", "text"] as const) {
             if (process.env.BEEFTV_COMPOSER_PREVIEW_DIR && (mode === "image" || mode === "video")) {
                 await panel.screenshot({ path: `${process.env.BEEFTV_COMPOSER_PREVIEW_DIR}/BeefTV-${mode}-composer-12px.png` });
             }
+            await more.click();
+            const prompt = await editor.innerText();
             await panel.getByRole("button", { name: "放大提示词字号" }).click();
             expect(await editor.evaluate(element => getComputedStyle(element).fontSize)).toBe("14px");
             expect(await controls[0].evaluate(element => getComputedStyle(element).fontSize)).toBe("12px");
+            await more.click();
+            expect(await editor.innerText()).toBe(prompt);
+            expect(await panel.getByRole("group", { name: "提示词字号" }).isVisible()).toBe(false);
             await page.setViewportSize({ width: 390, height: 720 });
             expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
         } finally {
@@ -417,7 +426,7 @@ for (const theme of ["dark", "light"]) {
             const submit = footer.getByRole("button", { name: "生成", exact: true });
             const transparent = "rgba(0, 0, 0, 0)";
 
-            for (const control of [model, settings, footer.getByRole("button", { name: "运镜" }), submit]) {
+            for (const control of [model, settings, footer.getByRole("button", { name: "更多工具" }), submit]) {
                 expect(await control.evaluate(element => getComputedStyle(element).backgroundColor)).toBe(transparent);
             }
             await cost.waitFor();
@@ -524,7 +533,7 @@ test("切换到无需画质的图片模型时，参数摘要随内容收窄", as
     }
 }, 10000);
 
-test("常规与放大生成框都把规格放在摄像机和生成按钮之间", async () => {
+test("常规与放大生成框都把规格和生成放在主栏，输入斜杠仍可使用预设", async () => {
     const page = await browser.newPage({ viewport: { width: 1000, height: 720 } });
     try {
         await page.goto(new URL("?theme=dark&mode=image", server.url).href);
@@ -534,9 +543,7 @@ test("常规与放大生成框都把规格放在摄像机和生成按钮之间",
             await footer.getByTestId("generation-cost-badge").waitFor();
             const controls = [
                 footer.getByRole("button", { name: "gpt-image-2", exact: true }),
-                footer.getByRole("button", { name: "预设", exact: true }),
-                footer.getByRole("button", { name: "智能引用", exact: true }),
-                footer.getByRole("button", { name: "摄像机", exact: true }),
+                footer.getByRole("button", { name: "更多工具" }),
                 footer.getByRole("button", { name: /^高级设置/ }),
                 footer.getByRole("button", { name: "生成", exact: true }),
             ];
@@ -565,17 +572,19 @@ test("常规与放大生成框都把规格放在摄像机和生成按钮之间",
     }
 }, 15000);
 
-test("底栏工具快速显示名称，打开菜单或弹窗时收起提示", async () => {
+test("更多工具中可以打开预设、智能引用和摄像机", async () => {
     const page = await browser.newPage({ viewport: { width: 1000, height: 720 } });
     try {
         await page.goto(new URL("?theme=dark&mode=image", server.url).href);
-        const footer = page.getByTestId("node-panel").locator(".canvas-node-composer-footer");
-        const preset = footer.getByRole("button", { name: "预设", exact: true });
-        const reference = footer.getByRole("button", { name: "智能引用", exact: true });
+        const panel = page.getByTestId("node-panel");
+        await panel.getByRole("button", { name: "更多工具" }).click();
+        const tools = panel.getByRole("group", { name: "提示词工具" });
+        const preset = tools.getByRole("button", { name: "预设", exact: true });
+        const reference = tools.getByRole("button", { name: "智能引用", exact: true });
         expect((await preset.textContent())?.trim()).toBe("");
         expect((await reference.textContent())?.trim()).toBe("");
 
-        await footer.getByTestId("generation-cost-badge").waitFor();
+        await panel.getByTestId("generation-cost-badge").waitFor();
         const presetTooltip = page.getByRole("tooltip").filter({ hasText: /^预设$/ });
         await preset.hover();
         await presetTooltip.waitFor({ timeout: 600 });
@@ -593,7 +602,7 @@ test("底栏工具快速显示名称，打开菜单或弹窗时收起提示", as
 
         await reference.click();
         await page.getByRole("switch", { name: "关闭 AutoLink" }).waitFor({ state: "hidden" });
-        const camera = footer.getByRole("button", { name: "摄像机", exact: true });
+        const camera = tools.getByRole("button", { name: "摄像机", exact: true });
         const cameraTooltip = page.getByRole("tooltip").filter({ hasText: /^摄像机控制$/ });
         await camera.hover();
         await cameraTooltip.waitFor({ timeout: 600 });

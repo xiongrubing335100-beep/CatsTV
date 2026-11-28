@@ -1,4 +1,36 @@
 @layer utilities {
+    .canvas-node-width-handle {
+        position: absolute;
+        top: 50%;
+        z-index: var(--node-z-handle);
+        display: grid;
+        place-items: center;
+        width: 14px;
+        height: min(56px, calc(100% - 28px));
+        padding: 0;
+        border: 0;
+        border-radius: var(--r-sm);
+        background: transparent;
+        color: var(--cn-text);
+        transform: translateY(-50%);
+        cursor: ew-resize;
+        touch-action: none;
+    }
+
+    .canvas-node-width-handle[data-node-width-handle="left"] { left: 0; }
+    .canvas-node-width-handle[data-node-width-handle="right"] { right: 0; }
+
+    .canvas-node-width-handle::before {
+        content: "";
+        width: 3px;
+        height: min(36px, 75%);
+        border-radius: 3px;
+        background: currentColor;
+        opacity: 0.5;
+    }
+
+    .canvas-node-width-handle:is(:hover, :focus-visible)::before { opacity: 1; }
+
     /* Do not set pointer-events here. The unselected host uses
        pointer-events-none; a child `auto` would make the opacity-0
        放大编辑 button hit-testable again. Selected hosts restore
@@ -41,7 +73,6 @@
         line-height: var(--canvas-composer-ui-lh);
     }
 
-    .canvas-node-composer-type .canvas-node-composer-prompt-tools,
     .canvas-node-composer-type .canvas-node-composer-footer,
     .canvas-node-composer-actions {
         flex-wrap: wrap;
@@ -51,71 +82,16 @@
         justify-content: flex-end;
     }
 
-    /* LibTV's canvas composer is a compact surface. Keep every existing
-       control mounted, but collapse the extra header chrome so prompt + model
-       controls read as one low-profile panel below the node. */
-    .canvas-node-composer--libtv {
+    .canvas-node-composer--compact {
         padding: 10px 12px 8px;
     }
 
-    .canvas-node-composer--libtv > .canvas-node-composer-header {
-        display: none;
-    }
-
-    .canvas-node-composer--libtv .canvas-node-composer-editor {
+    .canvas-node-composer--compact :is(.canvas-node-composer-editor, .canvas-node-composer-footer) {
         margin-top: 0;
     }
 
-    .canvas-node-composer--libtv .canvas-node-composer-footer {
-        margin-top: 0;
-        padding-top: 4px;
-    }
-
-    .canvas-node-video-tool-strip {
-        display: flex;
-        min-width: 0;
-        align-items: center;
-        gap: 2px;
-        margin: 0 0 4px;
-        overflow-x: auto;
-        scrollbar-width: none;
-    }
-
-    .canvas-node-video-tool-strip::-webkit-scrollbar {
-        display: none;
-    }
-
-    .canvas-node-video-tool,
-    .canvas-node-video-tool-strip .canvas-node-composer-camera-tools-trigger {
-        display: inline-flex;
-        height: 26px;
-        flex: 0 0 auto;
-        align-items: center;
-        gap: 4px;
-        border: 0;
-        border-radius: 6px;
-        background: transparent;
-        padding: 0 6px;
-        color: color-mix(in srgb, var(--cn-text) 72%, var(--canvas-composer-surface));
-        font-size: var(--canvas-composer-ui-fs, var(--fs-tiny));
-        line-height: var(--canvas-composer-ui-lh, 1);
-        white-space: nowrap;
-        transition: background-color var(--motion-instant) ease-out, color var(--motion-instant) ease-out;
-    }
-
-    .canvas-node-video-tool:hover,
-    .canvas-node-video-tool:focus-visible,
-    .canvas-node-video-tool.is-active,
-    .canvas-node-video-tool-strip .canvas-node-composer-camera-tools-trigger:hover,
-    .canvas-node-video-tool-strip .canvas-node-composer-camera-tools-trigger:focus-visible {
-        background: var(--canvas-composer-control-hover) !important;
-        color: var(--cn-text) !important;
-    }
-
-    .canvas-node-video-tool:focus-visible,
-    .canvas-node-video-tool-strip .canvas-node-composer-camera-tools-trigger:focus-visible {
-        outline: 1px solid color-mix(in srgb, var(--cn-text) 48%, transparent);
-        outline-offset: -1px;
+    .canvas-node-composer--compact .canvas-node-composer-footer {
+        padding-top: var(--space-1);
     }
 
     /* 摄像机控制覆盖在提示词编辑区上方，不参与编辑区的尺寸计算。 */

@@ -18,3 +18,34 @@ test('turn request and tool budgets survive reopen and cannot reset by switching
   fs.writeFileSync(path.join(directory, fs.readdirSync(directory)[0]), '{broken');
   assert.throws(() => createDurableTurnBudget(entry), /durable_budget_corrupt/);
 });
+
+test('goal-team requests have their own durable budget and failure reason', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'beeftv-turn-budget-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const entry = { sessionId: 'durable:test', turn: { turnId: 'turn' }, generation: {}, budgetDirectory: directory };
+  const limits = { maxRequests: 1, maxToolSteps: 1, maxGoalRequests: 2, maxGoalToolSteps: 2 };
+  assert.equal(spendModelRequest(createDurableTurnBudget(entry, { maxRequests: 1 })).allowed, true);
+  const file = path.join(directory, fs.readdirSync(directory)[0]);
+  const legacy = JSON.parse(fs.readFileSync(file, 'utf8'));
+  delete legacy.goalRequests;
+  delete legacy.goalToolSteps;
+  fs.writeFileSync(file, JSON.stringify(legacy));
+  let budget = createDurableTurnBudget(entry, limits);
+  assert.equal(spendModelRequest(budget.goal).allowed, true);
+  assert.equal(spendToolStep(budget.goal).allowed, true);
+  budget = createDurableTurnBudget(entry, limits);
+  assert.equal(spendModelRequest(budget.goal).allowed, true);
+  assert.equal(budget.goal.toolSteps, 1);
+  assert.equal(spendToolStep(budget.goal).allowed, true);
+  assert.equal(spendToolStep(budget.goal).reason, 'goal_tool_step_budget_exhausted');
+  assert.equal(spendToolStep(budget).allowed, true);
+  assert.equal(spendToolStep(budget).reason, 'turn_tool_step_budget_exhausted');
+  const denied = spendModelRequest(budget.goal);
+  assert.equal(denied.reason, 'goal_request_budget_exhausted');
+  assert.match(denied.message, /专员.*2/);
+  budget.goal.failure = denied;
+  assert.equal(spendModelRequest(budget).reason, 'turn_request_budget_exhausted');
+  const reopened = createDurableTurnBudget(entry, limits);
+  assert.equal(reopened.failure, undefined);
+  assert.equal(reopened.goal.failure.reason, 'goal_request_budget_exhausted');
+});

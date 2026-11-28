@@ -30,7 +30,12 @@ func productionProgressFixture(t *testing.T) (*Service, string, string) {
 	if _, err := svc.UpsertUserCanvasProject("local", raw); err != nil {
 		t.Fatal(err)
 	}
-	const source = "11223344aabbccdd"
+	return svc, canvasID, confirmProgressFixture(t, svc, canvasID, doc, []string{"image", "video", "speech"}, "image")
+}
+
+func confirmProgressFixture(t *testing.T, svc *Service, canvasID string, doc map[string]any, ids []string, kind string) string {
+	t.Helper()
+	const source = progressProductionSource
 	if _, err := svc.BeginAssistantTurn("local", canvasID, source, AssistantTurnInput{}); err != nil {
 		t.Fatal(err)
 	}
@@ -40,18 +45,18 @@ func productionProgressFixture(t *testing.T) (*Service, string, string) {
 	if err := svc.FinalizeAssistantTurn(source); err != nil {
 		t.Fatal(err)
 	}
-	targets, err := operations.GenerationTargets(svc.BindDomain(nil), doc, []string{"image", "video", "speech"})
+	targets, err := operations.GenerationTargets(svc.BindDomain(nil), doc, ids)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(targets[1].ReferenceNodeIDs) != 1 || targets[1].ReferenceNodeIDs[0] != "image" {
+	if len(targets[1].ReferenceNodeIDs) != 1 || targets[1].ReferenceNodeIDs[0] != ids[0] {
 		t.Fatal("fixture lost the real reference dependency")
 	}
-	result, err := svc.ConfirmAssistantProduction("local", source, AssistantProductionConfirmation{CanvasID: canvasID, ProposalID: "gp-progress", Kind: "image", NodeIDs: []string{"image"}, Targets: targets})
+	result, err := svc.ConfirmAssistantProduction("local", source, AssistantProductionConfirmation{CanvasID: canvasID, ProposalID: progressProductionProposal, Kind: kind, NodeIDs: ids[:1], Targets: targets})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return svc, canvasID, result.(map[string]any)["continuationId"].(string)
+	return result.(map[string]any)["continuationId"].(string)
 }
 
 func progressTask(t *testing.T, svc *Service, nodeID string) model.Task {
@@ -65,7 +70,11 @@ func progressTask(t *testing.T, svc *Service, nodeID string) model.Task {
 
 func completeProgressMaterial(t *testing.T, svc *Service, canvasID, nodeID string) {
 	t.Helper()
-	task := progressTask(t, svc, nodeID)
+	completeProgressTaskMaterial(t, svc, canvasID, nodeID, progressTask(t, svc, nodeID))
+}
+
+func completeProgressTaskMaterial(t *testing.T, svc *Service, canvasID, nodeID string, task model.Task) {
+	t.Helper()
 	if err := svc.Database().Model(&task).Update("status", model.TaskStatusSucceeded).Error; err != nil {
 		t.Fatal(err)
 	}

@@ -104,6 +104,54 @@ test('undelivered outputs cannot be inherited and the entire goal has a task lim
   assert.equal(retry.tasks[2].output, '新稿');
 });
 
+test('a deterministic failure returns its timestamp detail to the author without asking the independent reviewer', async () => {
+  const reviewed = [];
+  const result = await runGoalTeam({
+    goal, tasks: [{ ...task('shots', 'director'), acceptance: { timecodes: { totalSeconds: 5 } } }, task('sound', 'sound', ['shots'])],
+    runWorker({ task, revision, dependencies }) {
+      if (task.id === 'sound') {
+        assert.equal(dependencies[0].output, '镜一 0–5 秒，起雾。');
+        return '同期声';
+      }
+      if (task.version === 1) return '镜一 0–6 秒，起雾。';
+      assert.match(revision.feedback, /5/);
+      assert.match(revision.feedback, /6/);
+      return '镜一 0–5 秒，起雾。';
+    },
+    runReviewer({ task }) { reviewed.push(`${task.id}:${task.version}`); return accept(); },
+  });
+  assert.deepEqual(reviewed, ['shots:2', 'sound:1']);
+  assert.equal(result.status, 'completed');
+  assert.deepEqual(result.tasks[0].reviewHistory.map(review => [review.version, review.approved, review.source]),
+    [[1, false, 'rules'], [2, true, undefined]]);
+});
+
+test('script drafts use the rows and earlier acceptance rules still gate a targeted rewrite', async () => {
+  const spec = { deliveryKind: 'script', acceptance: { timecodes: { totalSeconds: 5 }, requiredFields: ['dialogue'] } };
+  const draft = (durationSeconds, dialogue) => JSON.stringify({ rows: [{ durationSeconds, plotDescription: '揭开窗帘', dialogue }] });
+  const first = await run({ goal, tasks: [{ ...task('shots', 'director'), ...spec }], runWorker: () => draft(5, '快看') });
+  const call = [];
+  const next = await runGoalTeam({ goal, previousTasks: first.tasks, tasks: [task('shots', 'director')], limits: { maxAttempts: 1 },
+    runWorker({ task }) { assert.deepEqual(task.acceptance, spec.acceptance); return draft(5, ''); },
+    runReviewer() { call.push('review'); return accept(); },
+  });
+  assert.deepEqual(call, []);
+  assert.equal(next.tasks[0].deliveryKind, 'script');
+  assert.equal(next.tasks[0].status, 'failed');
+  assert.match(next.tasks[0].reviewHistory.at(-1).feedback, /dialogue/);
+});
+
+test('unsatisfiable script field rules stop before dispatch, and can be corrected on a later turn', async () => {
+  let calls = 0;
+  const invalid = { ...task('shots', 'director'), deliveryKind: 'script', acceptance: { requiredFields: ['镜号', 'shotNumber'] } };
+  await assert.rejects(run({ goal, tasks: [invalid], runWorker() { calls++; } }), /镜号.*shotNumber/);
+  assert.equal(calls, 0);
+  const old = { ...invalid, status: 'failed', version: 2, reviewHistory: [] };
+  const corrected = await run({ goal, previousTasks: [old], tasks: [{ ...invalid, acceptance: { requiredFields: ['camera'] } }],
+    runWorker: () => JSON.stringify({ rows: [{ durationSeconds: 5, plotDescription: '灯亮起', camera: '固定机位' }] }) });
+  assert.equal(corrected.tasks[0].status, 'completed');
+});
+
 test('a failure blocks all descendants, leaves independent work intact and exposes only safe errors', async () => {
   const tasks = [task('end', 'reviewer', ['middle']), task('middle', 'director', ['draft']), task('draft', 'writer'), task('look', 'visual')];
   const calls = [];
@@ -285,4 +333,50 @@ test('a manually edited source is reviewed verbatim before its consumers run on 
   assert.deepEqual(calls, [['review', 'draft', edited], ['write', 'shots', edited], ['review', 'shots', '新分镜']]);
   assert.equal(next.tasks[0].output, edited);
   assert.deepEqual(next.tasks[1].dependencyVersions, { draft: 2 });
+});
+
+test('a rejected manual draft keeps the opinion and waits for the user without commissioning replacements', async () => {
+  const first = await run({ goal, tasks: [task('draft', 'writer'), task('shots', 'director', ['draft'])], runWorker: () => '旧成果' });
+  const edited = '用户在画布保存的稿件。';
+  const feedback = '请补最后一句。';
+  const calls = [];
+  const result = await runGoalTeam({ goal, previousTasks: first.tasks, reviseTaskIds: ['draft'], suppliedDrafts: { draft: edited },
+    runWorker({ task }) { calls.push(['work', task.id]); return '自动替换的稿件'; },
+    runReviewer({ task, output }) { calls.push(['review', task.id, output]); return { approved: false, feedback }; },
+  });
+  const [draft, shots] = result.tasks;
+  assert.deepEqual(calls, [['review', 'draft', edited]]);
+  assert.deepEqual([draft.status, shots.status], ['failed', 'blocked']);
+  assert.equal(draft.output, undefined);
+  assert.deepEqual(draft.reviewHistory.at(-1), { version: 2, approved: false, feedback });
+  assert.match(draft.error, /请补最后一句/);
+});
+
+test('session task limits constrain the batch and total goal', async () => {
+  const tasks = [task('draft', 'writer'), task('shots', 'director')];
+  const runWorker = () => '交付内容';
+  await assert.rejects(run({ goal, tasks, limits: { maxTasks: 1 }, runWorker }), /每批最多指定 1 项/);
+  const previous = await run({ goal, tasks: tasks.slice(0, 1), runWorker });
+  await assert.rejects(run({ goal, tasks: tasks.slice(1), previousTasks: previous.tasks, limits: { maxTotalTasks: 1 }, runWorker }),
+    /每个目标最多 1 项/);
+});
+
+test('session configuration limits concurrent calls, draft attempts and provider output', async () => {
+  let inFlight = 0;
+  let peak = 0;
+  const drafts = [];
+  const result = await runGoalTeam({ goal, tasks: [task('draft', 'writer'), task('shots', 'director')],
+    limits: { maxConcurrency: 1, maxAttempts: 1, maxOutputTokens: 3000 },
+    async runWorker({ task, maxOutputTokens }) {
+      peak = Math.max(peak, ++inFlight);
+      drafts.push([task.id, maxOutputTokens]);
+      await Promise.resolve();
+      inFlight--;
+      return '稿'.repeat(6001);
+    },
+    runReviewer: ({ task }) => ({ approved: task.id === 'shots', feedback: '检查稿件' }),
+  });
+  assert.equal(peak, 1);
+  assert.deepEqual(drafts, [['draft', 3000], ['shots', 3000]]);
+  assert.deepEqual(result.tasks.map(task => [task.status, task.reviewHistory.length]), [['failed', 1], ['completed', 1]]);
 });

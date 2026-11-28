@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"testing"
 
+	"infinite-canvas/backend/internal/app"
+	"infinite-canvas/backend/internal/assistantturns"
 	"infinite-canvas/backend/internal/operations"
 )
 
@@ -105,5 +107,45 @@ func TestCanvasEdgeDeletePreservesBothNodesAndReadOnlyDeniesWrites(t *testing.T)
 	after := editDocument(t, h)
 	if len(after["connections"].([]any)) != 0 || !reflect.DeepEqual(before["nodes"], after["nodes"]) {
 		t.Fatalf("unlink damaged nodes: %v", after)
+	}
+}
+
+func TestAlignUsesFirstNodeAndRollsBackMissingOrStaleSelection(t *testing.T) {
+	h := newHarness(t)
+	const turnID = "bd808015"
+	if _, err := h.service.BeginAssistantTurn(h.userID, h.canvasID, turnID, app.AssistantTurnInput{}); err != nil {
+		t.Fatal(err)
+	}
+	rev := h.revisionNow(t)
+	params := map[string]any{"canvasId": h.canvasID, "expectedRevision": rev, "axis": "x", "nodeIds": []string{"n2", "n1", "unknown"}}
+	caller := h.assistant()
+	caller.Specialist = &assistantturns.SpecialistActor{TaskID: "align", Role: "layout", Revision: 1, DependencyVersions: map[string]int{}}
+	execute := func(id string) (operations.Result, error) {
+		body, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h.registry.Execute(operations.Request{Op: "canvas.nodes.align", OpID: id, UserID: h.userID, Caller: caller, Params: body, TurnID: turnID})
+	}
+	if _, err := execute("align-missing"); err == nil || h.revisionNow(t) != rev {
+		t.Fatalf("partial align: %v", err)
+	}
+	params["nodeIds"] = []string{"n2", "n1"}
+	result, err := execute("align")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := result.Result.(map[string]any)["updatedNodeIds"]; !reflect.DeepEqual(ids, []any{"n1"}) {
+		t.Fatal("changed", ids)
+	}
+	nodes := editDocument(t, h)["nodes"].([]any)
+	if pos := nodes[0].(map[string]any)["position"]; !reflect.DeepEqual(pos, map[string]any{"x": float64(2), "y": float64(1)}) {
+		t.Fatal("position", pos)
+	}
+	if _, err := execute("align-stale"); err == nil {
+		t.Fatal("stale align")
+	}
+	if _, err := h.execute(t, operations.ExternalCaller(false), "canvas.nodes.align", "align-external", params); err == nil || operations.AsError(err).Reason != "scope_denied" {
+		t.Fatalf("alignment leaked outside the specialist tool catalog: %v", err)
 	}
 }

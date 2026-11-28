@@ -7,7 +7,7 @@ import { newTurnAccumulator, resetTurnAccumulator } from './canvas-turn.mjs';
 // The endpoint enforces revision CAS and stable operation-ID payload equality,
 // rather than returning replayed=true independently of the transmitted request.
 async function fixture(run) {
-  const state = { revisions: { A: 9, B: 9 }, receipts: new Map(), posts: [], writes: 0 };
+  const state = { revisions: { A: 9, B: 9 }, receipts: new Map(), posts: [], writes: 0, dropReplyFor: '' };
   const server = createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
     if (req.url === '/ops') {
@@ -16,19 +16,20 @@ async function fixture(run) {
       res.end(JSON.stringify({ code: 0, data: { ops: [
         { id: 'canvas.node.update', summary: 'patch', assistantModes: ['canvas', 'full-access'], replay: 'safe', readOnly: false, params: { type: 'object', properties } },
         { id: 'canvas.document.commit', summary: 'document', assistantModes: ['canvas', 'full-access'], replay: 'safe', readOnly: false, params: { type: 'object', properties } },
+        { id: 'canvas.node.move', summary: 'move', assistantModes: ['canvas', 'full-access'], replay: 'safe', readOnly: false, params: { type: 'object', properties: { ...properties, position: { type: 'object' } } } },
       ] } }));
       return;
     }
     let body = '';
     for await (const chunk of req) body += chunk;
-    const { opId, params } = JSON.parse(body);
+    const { opId, params, specialist } = JSON.parse(body);
     const op = req.url.slice('/ops/'.length);
     if (op === 'canvas.get') {
       res.end(JSON.stringify({ code: 0, data: { result: { canvasId: params.canvasId,
         canvas: { revision: state.revisions[params.canvasId], nodes: [], connections: [] } } } }));
       return;
     }
-    state.posts.push({ opId, op, params });
+    state.posts.push({ opId, op, params, ...(specialist ? { specialist } : {}) });
     const fail = (reason) => {
       res.writeHead(409);
       res.end(JSON.stringify({ code: 1, reason, msg: reason }));
@@ -44,6 +45,7 @@ async function fixture(run) {
     const result = { canvasId: params.canvasId, nodeId: params.nodeId,
       revision: ++state.revisions[params.canvasId] };
     state.receipts.set(opId, { body, result });
+    if (opId === state.dropReplyFor) { res.destroy(); return; }
     res.end(JSON.stringify({ code: 0, data: { replayed: false, result } }));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -56,13 +58,34 @@ async function fixture(run) {
       tools.find(tool => tool.name === name).execute(id, { canvasId, expectedRevision,
         ...(name === 'canvas_document_commit' ? { document: { nodes: [] } } : { nodeId: 'node', patch }) });
   };
+  const buildSpecialist = (turn, taskId) => bridge.buildTools('A', [], { permissionMode: 'canvas' }, turn, 'session', {
+    specialist: { taskId, role: 'layout', revision: 1, dependencyVersions: {} }, toolNames: ['canvas_node_move'],
+  })[0];
   try {
-    await run({ state, build, turn: resetTurnAccumulator(newTurnAccumulator(), 9, 'turn-one') });
+    await run({ state, build, buildSpecialist, turn: resetTurnAccumulator(newTurnAccumulator(), 9, 'turn-one') });
   } finally {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
   }
 }
+
+test('a lost specialist reply replays the original commit before the next write, and overlapping stale positions are refused', async () => {
+  await fixture(async ({ state, buildSpecialist, turn }) => {
+    state.dropReplyFor = 'layout-first';
+    const first = buildSpecialist(turn, 'first');
+    const second = buildSpecialist(turn, 'second');
+    const args = { expectedRevision: 9, nodeId: 'shot-1', position: { x: 20, y: 30 } };
+    await Promise.all([first.execute('layout-first', args), second.execute('layout-second', { ...args, nodeId: 'shot-2' })]);
+    expect(state.writes).toBe(2);
+    expect(state.posts.map(post => [post.opId, post.params.expectedRevision, post.specialist.taskId])).toEqual([
+      ['layout-first', 9, 'first'], ['layout-first', 9, 'first'], ['layout-second', 10, 'second'],
+    ]);
+    await expect(second.execute('stale-overlap', args)).rejects.toThrow('specialist_position_changed');
+    expect(state.posts).toHaveLength(3);
+    await second.execute('latest-position', { ...args, expectedRevision: 11 });
+    expect(state.writes).toBe(3);
+  });
+});
 
 test('full-access writes cannot borrow another canvas chain to swallow its user conflict', async () => {
   await fixture(async ({ state, build, turn }) => {

@@ -79,6 +79,25 @@ describe("处理未完成仍保留可检查的结果", () => {
     });
 });
 
+test("a successful scoped text edit shows the result without a full change report", () => {
+    const html = renderToStaticMarkup(<CanvasAssistantTurnView separateDispatch
+        turn={{ ...interrupted, agentMode: "super", nodeHandoff: "text", selectedNodeIds: ["a"], error: null,
+            reply: "雾灯亮着。", change: { revisionBefore: 1, revisionAfter: 2, createdNodeIds: [], updatedNodeIds: ["a"], createdEdgeIds: [] } }}
+        handledProposals={new Set()} onLocate={() => {}} onUndo={() => {}} onRunProposal={() => {}} onDismissProposal={() => {}} />);
+    expect(html).toContain("雾灯亮着。");
+    expect(html).toContain("在画布上查看");
+    expect(html).toContain("修改详情");
+    expect(html).not.toContain("修改 1 个节点");
+});
+
+test("a canvas node reference in the chat uses its visible name", () => {
+    const html = renderToStaticMarkup(<CanvasAssistantUserMessage text="阅读 @[node:reference-id] 的前情。"
+        selectedCount={1} nodeTitle="原文字卡" nodes={[{ id: "reference-id", title: "雾灯前情" }]} />);
+    expect(html).toContain("雾灯前情");
+    expect(html).toContain("原文字卡");
+    expect(html).not.toContain("@[node:reference-id]");
+});
+
 describe("停下的回合按实际结果给出下一步", () => {
     const stopped: AssistantTurn = { ...interrupted, turnId: "stopped", error: null, errorReason: null, cancelled: true };
     const continueButtons = (html: string) => (html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) || []).filter(button => button.includes("继续处理"));
@@ -146,8 +165,52 @@ describe("技能标签只显示名称", () => {
     });
 });
 
-test("a Super Agent clarification with no delegation clearly shows that no specialist was dispatched", () => {
+test("a Super Agent clarification keeps the user's next decision visible without a dispatch section", () => {
     const clarified = { ...interrupted, change: null, error: null, errorReason: null, reply: "片长是多少？" };
-    expect(render({ ...clarified, agentMode: "super" })).toContain("本轮未发起专员协作。");
-    expect(render(clarified)).not.toContain("本轮未发起专员协作。");
+    const html = render({ ...clarified, agentMode: "super" });
+    expect(html).toContain("片长是多少？");
+    expect(html).not.toContain("查看分工记录");
+});
+
+describe("Super Agent 主对话从回执交付最终结果", () => {
+    const approved = { id: "copy", role: "writer" as const, title: "夜景文案", instruction: "内部派工说明", dependsOn: [],
+        status: "completed" as const, version: 1, output: "雾灯亮起，海面替归船守着夜。",
+        reviewHistory: [{ approved: true, version: 1, feedback: "逐条检查了稿件" }] };
+    const mainTurn: AssistantTurn = { ...interrupted, agentMode: "super", change: null, error: null, errorReason: null,
+        userText: "写一句港口夜景文案", reply: "逐项复核如下。调度完成，reviseTaskIds 无需调用。",
+        goalTeam: { goal: "写港口夜景文案", status: "completed", tasks: [approved] } };
+    function renderMain(turn: AssistantTurn, sourceGoalTeam?: AssistantTurn["goalTeam"]) {
+        return renderToStaticMarkup(<CanvasAssistantTurnView turn={turn} separateDispatch sourceGoalTeam={sourceGoalTeam} handledProposals={new Set()}
+            onLocate={() => {}} onUndo={() => {}} onRunProposal={() => {}} onDismissProposal={() => {}} />);
+    }
+
+    test("原样交付已验收成稿，派工说明和模型自述不进入主对话", () => {
+        const html = renderMain(mainTurn);
+        expect(html).toContain("<p>雾灯亮起，海面替归船守着夜。</p>");
+        for (const text of ["逐项复核", "逐条检查", "reviseTaskIds", "内部派工说明"]) expect(html).not.toContain(text);
+    });
+
+    test("中间稿和未通过的草稿不会当成最终交付", () => {
+        const final = { ...approved, id: "last", output: "最终版文案", dependsOn: [approved.id] };
+        const rejected = { ...approved, id: "rejected", output: "未验收草稿", version: 2 };
+        const html = renderMain({ ...mainTurn, goalTeam: { ...mainTurn.goalTeam!, tasks: [approved, final, rejected] } });
+        expect(html).toContain("最终版文案");
+        expect(html).not.toContain(approved.output);
+        expect(html).not.toContain(rejected.output);
+    });
+
+    test("只展示新稿次和关联的画布结果", () => {
+        const next = { ...approved, id: "bound", version: 2, output: "画布稿", reviewHistory: [{ version: 2, approved: true, feedback: "" }],
+            deliveryRef: { kind: "text" as const, revision: 2, nodeId: "ready" } };
+        const html = renderMain({ ...mainTurn, goalTeam: { ...mainTurn.goalTeam!, sourceTurnId: "previous", tasks: [approved, next] } }, mainTurn.goalTeam);
+        expect(html).toContain("在画布上查看交付");
+        expect(html).not.toContain(approved.output);
+        expect(html).not.toContain(next.output);
+    });
+
+    test("主对话保留明确要用户回答的问题", () => {
+        const html = renderMain({ ...mainTurn, reply: "内部调查过程。<user_action>片长按 10 秒还是 15 秒？</user_action>" });
+        expect(html).toContain("片长按 10 秒还是 15 秒？");
+        expect(html).not.toContain("内部调查过程");
+    });
 });

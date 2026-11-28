@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+
+	"infinite-canvas/backend/internal/assistantturns"
 )
 
 // CallerKind 是一次操作的调用方身份。同一套操作对三种入口都有效：
@@ -36,12 +38,30 @@ type Authorizer interface {
 
 // Caller 是一次调用的能力身份。
 type Caller struct {
-	Kind         CallerKind
-	ReadOnly     bool
-	Scope        Authorizer
-	ClientID     string
-	ClientLabel  string
-	ApprovalMode ApprovalMode
+	Specialist              *assistantturns.SpecialistActor
+	DiscoverSpecialistTools bool
+	Kind                    CallerKind
+	ReadOnly                bool
+	Scope                   Authorizer
+	ClientID                string
+	ClientLabel             string
+	ApprovalMode            ApprovalMode
+}
+
+// BindSpecialist accepts the authenticated host envelope separately from model tool parameters.
+func (c *Caller) BindSpecialist(raw json.RawMessage, turnID string) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	if c.Kind != CallerAssistant || turnID == "" {
+		return PermissionDenied("scope_denied", "专员操作需要已鉴权的当前助手轮次")
+	}
+	var actor assistantturns.SpecialistActor
+	if err := decodeParams(raw, &actor); err != nil {
+		return err
+	}
+	c.Specialist = &actor
+	return nil
 }
 
 func ManualCaller(readOnly bool) Caller {

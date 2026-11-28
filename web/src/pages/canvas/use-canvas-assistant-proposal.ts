@@ -1,7 +1,8 @@
 import { useCallback, useRef, useState } from "react";
 
-import { confirmAssistantProduction, confirmAssistantProposalRunnable, type AssistantGenerationProposal } from "@/services/api/agent-assistant";
+import { ASSISTANT_PROPOSAL_INVALIDATED_TEXT, ASSISTANT_PROPOSAL_UNDONE_TEXT, confirmAssistantProduction, confirmAssistantProposalRunnable, retryAssistantProduction, type AssistantGenerationProposal } from "@/services/api/agent-assistant";
 import { armAssistantContinuation, registerAssistantSubmission } from "@/services/api/assistant-continuation";
+import { ApiError } from "@/services/api/request";
 import { refreshLocalCanvasProjectIfChanged } from "@/services/local-workspace-repository";
 import type { Skill } from "@/services/api/skills";
 import type { CanvasConnection, CanvasNodeData } from "@/types/canvas";
@@ -13,6 +14,7 @@ import { useCanvasOwnerLifetime } from "./canvas-owner-epoch";
 import type { CanvasNodeGenerationOptions } from "./use-canvas-generation-executor";
 
 type GenerateNode = (nodeId: string, mode: "image" | "video", prompt: string, options?: CanvasNodeGenerationOptions) => Promise<unknown>;
+export type RetryAssistantProductionTarget = (turnId: string, proposalId: string, taskId: string) => Promise<void>;
 
 type UseCanvasAssistantProposalOptions = {
     projectId: string;
@@ -26,6 +28,21 @@ type UseCanvasAssistantProposalOptions = {
     continuePlan?: boolean;
     onContinuationArmed?: () => void;
 };
+
+function specialistProposalFailureText(error: unknown, attemptedConfirmation: boolean) {
+    if (error instanceof AssistantProposalBlockedError) return error.message;
+    const reason = error instanceof ApiError ? error.reason : undefined;
+    switch (reason) {
+        case "production_changed": return "生成内容在提出方案后改过。请让助手重新提出方案。";
+        case "generation_config_changed": return "生成设置在提出方案后改过。请让助手重新提出方案。";
+        case "production_revoked":
+        case "continuation_intent_changed": return ASSISTANT_PROPOSAL_INVALIDATED_TEXT;
+        case "turn_undone": return ASSISTANT_PROPOSAL_UNDONE_TEXT;
+        case "generation_approval_required": return "请在拥有此画布的工作区内确认生成。";
+        default: return attemptedConfirmation ? "暂未确认生成是否开始，请重试确认同一生成单，不会重复提交已接受的素材。"
+            : "无法核对提案的最新内容，请检查连接后重试。";
+    }
+}
 
 export function useCanvasAssistantProposal({
     projectId,
@@ -61,14 +78,12 @@ export function useCanvasAssistantProposal({
             const generateForThisRun = handleGenerateNodeRef.current;
             const proposalId = proposal.proposalId;
             const sessionId = continuationSessionId;
+            const requiresGoOrder = Boolean(proposal.production || proposal.specialist);
+            if (requiresGoOrder && (claimsRef.current.has(proposalId) || handledRef.current.has(proposalId))) return;
             let continuationId: string | undefined;
             setAssistantProposalFeedback((current) => ({ ...current, [proposalId]: "" }));
             setRunningProposalIds((current) => new Set(current).add(proposalId));
-            if (proposal.production) {
-                if (claimsRef.current.has(proposalId) || handledRef.current.has(proposalId)) {
-                    setRunningProposalIds(current => { const next = new Set(current); next.delete(proposalId); return next; });
-                    return;
-                }
+            if (requiresGoOrder) {
                 claimsRef.current.add(proposalId);
                 const confirmationKey = `${owner.canvasId}:${turnId}:${proposalId}`;
                 void (async () => {
@@ -83,16 +98,24 @@ export function useCanvasAssistantProposal({
                     // An unknown HTTP result is recovered using the same immutable
                     // plan. The backend rechecks it and reuses accepted task IDs.
                     attemptedProductionsRef.current.add(confirmationKey);
-                    await confirmAssistantProduction(owner.canvasId, turnId, proposal, true);
+                    const result = await confirmAssistantProduction(owner.canvasId, turnId, proposal, Boolean(proposal.production));
+                    if (proposal.specialist && !result.taskIds?.length) throw new Error("missing generation receipt");
                     await refreshLocalCanvasProjectIfChanged(owner.canvasId);
                     if (!lifetime.matches(owner, projectIdRef.current)) return;
                     markHandledRef.current(proposalId);
-                    onContinuationArmed?.();
-                    setAssistantProposalFeedback(current => ({ ...current, [proposalId]: "正在按已确认方案制作，素材保存后会自动继续。" }));
+                    if (result.continuationId || !proposal.specialist) {
+                        onContinuationArmed?.();
+                        setAssistantProposalFeedback(current => ({ ...current, [proposalId]: "正在按已确认方案制作，素材保存后会自动继续。" }));
+                    }
                 })().catch(error => {
                     if (!lifetime.matches(owner, projectIdRef.current)) return;
                     if (error instanceof AssistantProposalBlockedError && error.reason === "canvas_saving") recordAssistantProposalCanvasRejection(owner.canvasId);
-                    setAssistantProposalFeedback(current => ({ ...current, [proposalId]: error instanceof AssistantProposalBlockedError ? error.message : "暂未确认制作是否开始，请重试查询同一方案，不会重复提交已接受的素材。" }));
+                    const attemptedConfirmation = attemptedProductionsRef.current.has(confirmationKey);
+                    const rejected = error instanceof ApiError && error.status !== undefined && error.status >= 400 && error.status < 500 && error.status !== 408;
+                    if (proposal.specialist && rejected) attemptedProductionsRef.current.delete(confirmationKey);
+                    const feedback = proposal.specialist ? specialistProposalFailureText(error, attemptedConfirmation)
+                        : error instanceof AssistantProposalBlockedError ? error.message : "暂未确认制作是否开始，请重试查询同一方案，不会重复提交已接受的素材。";
+                    setAssistantProposalFeedback(current => ({ ...current, [proposalId]: feedback }));
                 }).finally(() => {
                     claimsRef.current.delete(proposalId);
                     setRunningProposalIds(current => { const next = new Set(current); next.delete(proposalId); return next; });
@@ -157,5 +180,12 @@ export function useCanvasAssistantProposal({
         [connectionsRef, lifetime, nodesRef, projectId, continuationSessionId, continuePlan, onContinuationArmed],
     );
 
-    return { runAssistantProposal, assistantProposalFeedback, runningProposalIds };
+    const retryAssistantProductionTarget = useCallback<RetryAssistantProductionTarget>(async (turnId, proposalId, taskId) => {
+        const owner = lifetime.capture(projectId);
+        const result = await retryAssistantProduction(owner.canvasId, turnId, proposalId, taskId);
+        await refreshLocalCanvasProjectIfChanged(owner.canvasId);
+        if (result.continuationId && lifetime.matches(owner, projectIdRef.current)) onContinuationArmed?.();
+    }, [lifetime, onContinuationArmed, projectId]);
+
+    return { runAssistantProposal, retryAssistantProductionTarget, assistantProposalFeedback, runningProposalIds };
 }

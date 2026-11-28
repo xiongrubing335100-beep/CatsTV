@@ -103,7 +103,10 @@ func TestConfiguredVideoProposalFreezesResolutionAndEstimate(t *testing.T) {
 	if _, err := registry.ops["canvas.node.configure"].Handler(ctx, raw); err != nil {
 		t.Fatal(err)
 	}
-	result, err := opCanvasGenerationPropose(ctx, json.RawMessage(`{"canvasId":"c1","nodeIds":["n"],"kind":"video"}`))
+	if _, err := opCanvasGenerationPropose(ctx, json.RawMessage(`{"canvasId":"c1","nodeIds":["n"],"kind":"video","expectedRevision":4}`)); err == nil || AsError(err).Reason != "revision_conflict" || p.order.CanvasRevision != 0 {
+		t.Fatalf("old reviewed revision must not produce a generation order: %v", err)
+	}
+	result, err := opCanvasGenerationPropose(ctx, json.RawMessage(`{"canvasId":"c1","nodeIds":["n"],"kind":"video","expectedRevision":5}`))
 	if err != nil {
 		t.Fatal(err)
 	}

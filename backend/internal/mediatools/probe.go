@@ -62,7 +62,7 @@ func ProbeLocal(ctx context.Context, path string) (MediaMetadata, error) {
 		return facts, err
 	}
 	cmd := exec.CommandContext(ctx, bin, "-v", "error", "-protocol_whitelist", "file,pipe",
-		"-show_entries", "stream=codec_type,codec_name,width,height,avg_frame_rate,nb_frames,sample_aspect_ratio,duration:stream_tags=rotate:stream_side_data=rotation:format=duration,format_name", "-of", "json", path)
+		"-show_entries", "stream=codec_type,codec_name,width,height,avg_frame_rate,nb_frames,sample_aspect_ratio,duration:stream_tags=rotate:stream_side_data_list:format=duration,format_name", "-of", "json", path)
 	HideConsole(cmd)
 	output, err := cmd.Output()
 	if ctx.Err() != nil {

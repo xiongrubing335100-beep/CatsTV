@@ -17,11 +17,19 @@ type assistantContinuationIntentService interface {
 	AssistantTurns() *assistantturns.Service
 }
 
+func supportsNodeHandoff(kind string) bool {
+	switch kind {
+	case "image", "video", "audio", "text", "markdown":
+		return true
+	}
+	return false
+}
+
 // An unattached browser sends /chat rather than /steer. New messages and
 // session changes must stop a background continuation before taking its slot.
-func stopAssistantContinuationsForIntent(c *gin.Context, svc assistantContinuationIntentService, host *assistantruntime.Host, canvasID, sessionID string) bool {
+func stopAssistantContinuationsForIntent(c *gin.Context, svc assistantContinuationIntentService, host *assistantruntime.Host, canvasID, sessionID, handoffNodeID string) bool {
 	userID := c.GetString("agentUserId")
-	rows, err := svc.AssistantTurns().StopContinuationsForIntent(userID, canvasID, sessionID)
+	rows, err := svc.AssistantTurns().StopContinuationsForIntent(userID, canvasID, sessionID, handoffNodeID)
 	if err != nil {
 		failService(c, err)
 		return false

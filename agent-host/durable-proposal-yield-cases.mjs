@@ -16,13 +16,18 @@ const deferred = () => { let resolve; const promise = new Promise(done => { reso
 
 // Real official provider adapter, Durable SQLite/scheduler and operation bridge.
 // Only the model and Go HTTP business boundary are local, synthetic stand-ins.
-async function fixture(t, { calls = [propose], reject = false, isError = false, beforeProposal, completeTurn, onRequest } = {}) {
+async function fixture(t, { calls = [propose], reject = false, isError = false, beforeProposal, completeTurn, onRequest, mixedGoal = false,
+  linkedStoryboard = false } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'beeftv-proposal-yield-'));
   const state = { posts: [], issued: 0, revision: 1, completions: [], models: [] };
+  const draftNode = { id: 'draft', type: 'text', metadata: { content: '' } };
+  let storyboard;
   const server = createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
     if (req.url === '/ops') {
-      res.end(JSON.stringify({ code: 0, data: { ops: ['canvas.generation.propose', 'canvas.node.configure'].map(id => ({
+      const ids = ['canvas.generation.propose', 'canvas.node.configure', ...(mixedGoal ? ['canvas.node.update'] : []),
+        ...(linkedStoryboard ? ['canvas.script.row.update'] : [])];
+      res.end(JSON.stringify({ code: 0, data: { ops: ids.map(id => ({
         id, summary: id, assistantModes: ['canvas', 'full-access'], readOnly: id.endsWith('propose'), replay: 'safe',
         params: { type: 'object', properties: { canvasId: { type: 'string' }, nodeIds: { type: 'array', items: { type: 'string' } },
           nodeId: { type: 'string' }, kind: { type: 'string' }, expectedRevision: { type: 'integer' }, patch: { type: 'object' } } },
@@ -35,7 +40,18 @@ async function fixture(t, { calls = [propose], reject = false, isError = false, 
       if (reject) { res.writeHead(412); res.end(JSON.stringify({ code: 412, reason: 'generation_dependencies_not_ready', msg: 'Reference is not ready' })); return; }
       res.end(JSON.stringify({ code: 0, data: { result: { proposalId: `gp-${++state.issued}`, kind: 'image', nodeIds: body.params.nodeIds,
         model: 'fixture', modelKey: 'beeftv::fixture', note: 'Confirm the next batch',
+        ...(body.specialist ? { order: { actor: body.specialist } } : {}),
         source: { canvasId: 'canvas', canvasRevision: state.revision, modelConfigRevision: 1 } } } })); return;
+    }
+    if (mixedGoal && req.url === '/ops/canvas.node.update') {
+      draftNode.metadata.content = body.params.patch.content;
+      res.end(JSON.stringify({ code: 0, data: { result: { canvasId: 'canvas', revision: ++state.revision, nodeId: 'draft', node: draftNode } } }));
+      return;
+    }
+    if (linkedStoryboard && req.url === '/ops/canvas.script.row.update') {
+      storyboard = { id: 'board', type: 'script', metadata: { storyboard: { rows: [{ imageNodeId: 'shot' }] } } };
+      res.end(JSON.stringify({ code: 0, data: { result: { canvasId: 'canvas', revision: ++state.revision, nodeId: 'board' } } }));
+      return;
     }
     assert.equal(req.url, '/ops/canvas.node.configure');
     res.end(JSON.stringify({ code: 0, data: { result: { canvasId: 'canvas', revision: ++state.revision, nodeId: 'shot',
@@ -53,6 +69,8 @@ async function fixture(t, { calls = [propose], reject = false, isError = false, 
       buildTools: (...args) => bridge.buildTools(...args).map(tool => !isError || tool.label !== 'canvas.generation.propose' ? tool : {
         ...tool, execute: async (...args) => ({ ...await tool.execute(...args), isError: true }),
       }),
+      ...(mixedGoal || linkedStoryboard ? { readCanvas: async () => ({ id: 'canvas', revision: state.revision,
+        nodes: storyboard ? [draftNode, storyboard] : [draftNode], connections: [] }) } : {}),
       completeTurn: async data => { await completeTurn?.(data, recovering); state.completions.push(data); },
     });
     return active;
@@ -132,6 +150,131 @@ test('a mixed proposal and write round executes the remaining tool and keeps the
   assert.equal(f.state.models.length, 2); assert.equal(f.state.posts.length, 2);
   assert.equal(record.proposals.length, 1); assert.equal(record.change.revisionAfter, 2);
   assert.deepEqual(record.change.updatedNodeIds, ['shot']); assert.equal(record.error, null);
+});
+
+test('a completed direct Super Agent answer does not require a specialist', { timeout: 30000 }, async t => {
+  const reply = '当前画布为空，没有节点。';
+  const f = await fixture(t, { onRequest: async () => ({ reply }) });
+  const { store } = f.current, entry = await store.createSession('canvas');
+  const content = '只在对话里告诉我当前画布有几个节点。';
+  const record = await store.wait(entry, await store.submit(entry, { ...input, agentMode: 'super', content, userText: content }));
+  assert.equal(record.reply, reply);
+  assert.equal(record.error, null);
+  assert.equal(record.goalTeam, undefined);
+  assert.equal(f.state.models.length, 1);
+  assert.deepEqual(f.state.posts, []);
+});
+
+test('storyboard words in a mixed Super Agent request do not override tool choice', { timeout: 30000 }, async t => {
+  const f = await fixture(t, { onRequest: async () => ({ reply: '请提供需要复用的素材。' }) });
+  const { store } = f.current, entry = await store.createSession('canvas');
+  const content = '制作一份三镜分镜表和一张海报，复用我提供的素材。';
+  await store.wait(entry, await store.submit(entry, { ...input, agentMode: 'super', content, userText: content }));
+  const [request] = f.state.models;
+  assert.ok(request.tools.some(tool => tool.function.name === 'canvas_node_configure'));
+  assert.equal(request.tool_choice?.function?.name, undefined);
+  assert.equal(f.state.models.length, 1);
+});
+
+test('a specialist proposal leaves the coordinator able to save and bind the accepted text in the same turn', { timeout: 30000 }, async t => {
+  const output = '港口雾中响起潮铃。';
+  const tasks = [{ id: 'writer', title: '写港口潮铃文稿', instruction: '写一句文稿', deliveryKind: 'text' },
+    { id: 'visual', title: '准备港口画面确认单', instruction: '给画面提交待确认单', media: { kind: 'image', nodeId: 'shot' } }];
+  const f = await fixture(t, { mixedGoal: true, onRequest(body) {
+    const brief = body.messages.filter(message => message.role === 'user').map(message => {
+      try { return JSON.parse(message.content); } catch { return null; }
+    }).find(item => item?.deliverable?.phase);
+    const repliedTo = id => body.messages.some(message => message.role === 'tool' && message.tool_call_id === id);
+    if (brief) {
+      if (brief.deliverable.phase === 'review') return { reply: '{"pass":true,"reasons":[],"unchecked":[]}' };
+      const imageTask = brief.deliverable.media?.nodeId === 'shot';
+      if (imageTask && !repliedTo(propose.id)) return { toolCalls: [propose] };
+      return { reply: JSON.stringify({ output: imageTask ? '生成单待确认。' : output, artifactRefs: [], selfCheck: [] }) };
+    }
+    if (!repliedTo('team')) return { toolCalls: [{ id: 'team', name: 'goal_team_run', args: { tasks } }] };
+    if (!repliedTo('write')) return { toolCalls: [{ id: 'write', name: 'canvas_node_update', args: { nodeId: 'draft', expectedRevision: 1, patch: { content: output } } }] };
+    if (!repliedTo('bind')) return { toolCalls: [{ id: 'bind', name: 'goal_delivery_bind', args: { deliveries: [{ taskId: 'writer', nodeId: 'draft', revision: 1, kind: 'text' }] } }] };
+    return { reply: '文稿已写入画布，生成单待确认。' };
+  } });
+  const { store } = f.current;
+  const entry = await store.createSession('canvas');
+  const record = await store.wait(entry, await store.submit(entry, { ...input, agentMode: 'super', userText: '交付文稿并提交画面生成单。' }));
+  assert.equal(record.error, null);
+  assert.equal(record.proposals[0].specialist.taskId, 'visual');
+  assert.deepEqual(record.goalTeam.tasks[0].deliveryRef, { nodeId: 'draft', kind: 'text', revision: 1 });
+  assert.deepEqual(record.goalTeam.tasks[1].artifactRefs, [{ kind: 'proposal', id: record.proposals[0].proposalId }]);
+  assert.deepEqual(f.state.posts.map(post => post.url), ['/ops/canvas.generation.propose', '/ops/canvas.node.update']);
+});
+
+test('the coordinator cannot bypass the approved storyboard and typed media plan with a standalone proposal', { timeout: 30000 }, async t => {
+  const tasks = [{ id: 'board', role: 'director', instruction: '写一镜台灯亮起的分镜', deliveryKind: 'script' },
+    { id: 'look', role: 'visual', instruction: '准备镜头图', dependsOn: ['board'], media: { kind: 'image', nodeId: 'shot' } }];
+  const f = await fixture(t, { mixedGoal: true, onRequest(body) {
+    const brief = body.messages.filter(message => message.role === 'user').map(message => {
+      try { return JSON.parse(message.content); } catch { return null; }
+    }).find(item => item?.deliverable?.phase);
+    if (brief) return { reply: brief.deliverable.phase === 'review' ? '{"pass":true,"reasons":[],"unchecked":[]}' :
+      '{"rows":[{"durationSeconds":1,"plotDescription":"台灯亮起"}]}' };
+    const repliedTo = id => body.messages.some(message => message.role === 'tool' && message.tool_call_id === id);
+    if (!repliedTo('team')) return { toolCalls: [{ id: 'team', name: 'goal_team_run', args: { tasks } }] };
+    if (!repliedTo(propose.id)) return { toolCalls: [propose] };
+    return { reply: '分镜已保存。' };
+  } });
+  const { store } = f.current;
+  const entry = await store.createSession('canvas');
+  const record = await store.wait(entry, await store.submit(entry, { ...input, agentMode: 'super', userText: '审核分镜并准备生成。' }));
+  assert.equal(record.proposals.length, 0);
+  assert.equal(f.state.issued, 0);
+  assert.equal(record.errorReason, 'goal_delivery_incomplete');
+  assert.doesNotMatch(record.reply, /分镜已保存/);
+  const rejected = record.toolCalls.find(call => call.tool === 'canvas.generation.propose');
+  assert.equal(rejected.isError, true);
+  assert.match(rejected.error, /goal_delivery_save_script.*board.*revision/);
+});
+
+test('a storyboard linked this turn cannot be used to bypass the goal plan and report a false proposal', { timeout: 30000 }, async t => {
+  let reminders = 0;
+  const f = await fixture(t, { linkedStoryboard: true, onRequest(body, count) {
+    if (count === 1) return { toolCalls: [{ id: 'link', name: 'canvas_script_row_update', args: { nodeId: 'board', expectedRevision: 1 } }] };
+    if (count === 2) return { toolCalls: [propose] };
+    if (body.messages.some(message => JSON.stringify(message.content).includes('待补的媒体生成单'))) reminders++;
+    return { reply: '生成单已创建。' };
+  } });
+  const { store } = f.current;
+  const entry = await store.createSession('canvas');
+  const record = await store.wait(entry, await store.submit(entry, { ...input, agentMode: 'super', userText: '审核分镜并准备生成。' }));
+  assert.equal(f.state.issued, 0);
+  assert.equal(record.errorReason, 'goal_media_proposal_incomplete');
+  assert.doesNotMatch(record.reply, /生成单已创建/);
+  assert.equal(reminders, 1);
+});
+
+test('an approved deliverable gets one recovery prompt if the model yields without binding it', { timeout: 30000 }, async t => {
+  const output = '潮铃在全片第七秒响起。';
+  const tasks = [{ id: 'cue', role: 'writer', instruction: '记录潮铃时间', deliveryKind: 'text' }];
+  let handoffs = 0;
+  const f = await fixture(t, { mixedGoal: true, onRequest(body) {
+    const brief = body.messages.filter(message => message.role === 'user').map(message => {
+      try { return JSON.parse(message.content); } catch { return null; }
+    }).find(item => item?.deliverable?.phase);
+    if (brief) return { reply: brief.deliverable.phase === 'review' ? '{"pass":true,"reasons":[],"unchecked":[]}' :
+      JSON.stringify({ output, artifactRefs: [], selfCheck: [] }) };
+    const repliedTo = id => body.messages.some(message => message.role === 'tool' && message.tool_call_id === id);
+    if (!repliedTo('team')) return { toolCalls: [{ id: 'team', name: 'goal_team_run', args: { tasks } }] };
+    if (!repliedTo('write')) {
+      if (++handoffs <= 2) return { reply: '稿件已通过质检。' };
+      return { toolCalls: [{ id: 'write', name: 'canvas_node_update', args: { nodeId: 'draft', expectedRevision: 1, patch: { content: output } } }] };
+    }
+    if (!repliedTo('bind')) return { toolCalls: [{ id: 'bind', name: 'goal_delivery_bind', args: { deliveries: [{ taskId: 'cue', nodeId: 'draft', revision: 1, kind: 'text' }] } }] };
+    return { reply: '稿件已保存到画布。' };
+  } });
+  const { store } = f.current;
+  const entry = await store.createSession('canvas');
+  const record = await store.wait(entry, await store.submit(entry, { ...input, agentMode: 'super', userText: '把审核后的潮铃时间写到画布。' }));
+  assert.equal(record.error, null);
+  assert.equal(handoffs, 3);
+  assert.deepEqual(record.goalTeam.tasks[0].deliveryRef, { nodeId: 'draft', kind: 'text', revision: 1 });
+  assert.deepEqual(f.state.posts.map(post => post.url), ['/ops/canvas.node.update']);
 });
 
 test('an accepted supplement at the proposal boundary completes before the host settles', { timeout: 30000 }, async t => {

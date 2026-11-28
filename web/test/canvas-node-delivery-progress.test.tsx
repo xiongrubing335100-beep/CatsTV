@@ -17,11 +17,40 @@ mock.module("@/stores/use-generation-delivery-progress", () => ({
 const { CanvasNodeContent } = await import("@/components/canvas/canvas-node-content");
 const { CanvasNodeGenerationProgress } = await import("@/components/canvas/canvas-node-generation-progress");
 
-function render(node: CanvasNodeData) {
-    return renderToStaticMarkup(<CanvasNodeContent node={node} theme={canvasThemes.dark} isEditingContent={false} textareaRef={createRef<HTMLTextAreaElement>()} isBatchRoot={false} batchCount={0} batchExpanded={false} batchOpening={false} batchRecovering={false} onContentChange={() => {}} onStopEditing={() => {}} onCancelTask={() => {}} mentionReferences={[]} />);
+function render(node: CanvasNodeData, isBatchRoot = false) {
+    return renderToStaticMarkup(<CanvasNodeContent node={node} theme={canvasThemes.dark} isEditingContent={false} textareaRef={createRef<HTMLTextAreaElement>()} isBatchRoot={isBatchRoot} batchCount={isBatchRoot ? 3 : 0} batchExpanded={false} batchOpening={false} batchRecovering={false} onContentChange={() => {}} onStopEditing={() => {}} onCancelTask={() => {}} mentionReferences={[]} />);
 }
 
 const loadingVideo: CanvasNodeData = { id: "video-1", type: CanvasNodeType.Video, title: "镜头", position: { x: 0, y: 0 }, width: 320, height: 220, metadata: { status: "loading", taskId: "task-1", taskStatus: "succeeded" } };
+
+test("图片、视频、音频和文本的生成动效只跟随正在生成的阶段", () => {
+    for (const type of [CanvasNodeType.Image, CanvasNodeType.Video, CanvasNodeType.Audio, CanvasNodeType.Text]) {
+        const generating = { ...loadingVideo, type, metadata: { ...loadingVideo.metadata, taskStatus: "running" as const } };
+        expect(render(generating)).toContain('data-generation-feedback="rendering"');
+        expect(render({ ...generating, metadata: { ...generating.metadata, taskStatus: "queued" } })).not.toContain('data-generation-feedback="rendering"');
+        expect(render({ ...generating, metadata: { ...generating.metadata, taskStatus: "succeeded" } })).not.toContain('data-generation-feedback="rendering"');
+        expect(render({ ...generating, metadata: { ...generating.metadata, status: "success", taskStatus: "succeeded", content: "result.txt" } })).not.toContain('data-generation-feedback="rendering"');
+    }
+});
+
+test("初次提交与结果未确认时使用等待状态，失败和取消时停止动画", () => {
+    const submitting = render({ ...loadingVideo, metadata: { status: "loading", generationSubmissionState: "submitting" } });
+    expect(submitting).toContain("正在提交生成任务");
+    expect(submitting).not.toContain('data-generation-feedback="rendering"');
+    const uncertain = render({ ...loadingVideo, metadata: { status: "loading", generationSubmissionState: "unknown" } });
+    expect(uncertain).toContain("提交结果待确认");
+    expect(uncertain).not.toContain("animate-spin");
+    for (const [status, label] of [["failed", "生成失败"], ["cancelled", "已取消"]] as const) {
+        const markup = render({ ...loadingVideo, metadata: { ...loadingVideo.metadata, taskStatus: status } });
+        expect(markup).toContain(label);
+        expect(markup).not.toContain("animate-spin");
+    }
+});
+
+test("批量图片保留上一次结果时，批量主节点仍显示本轮生成动效", () => {
+    const image = { ...loadingVideo, type: CanvasNodeType.Image, metadata: { status: "loading" as const, content: "previous.png" } };
+    expect(render(image, true)).toContain('data-generation-feedback="rendering"');
+});
 
 test("取回结果时节点显示进度、大小和速度，而不是「生成中」", () => {
     byTask["task-1"] = { outputIndex: 0, downloadedBytes: 12_900_000, totalBytes: 41_943_040, bytesPerSecond: 1_258_291, state: "downloading", updatedAt: Date.now() };

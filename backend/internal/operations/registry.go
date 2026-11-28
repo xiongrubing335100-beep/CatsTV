@@ -49,6 +49,7 @@ type Op struct {
 	ProjectReplay     ReplayProjection
 	AssistantCanvas   bool
 	AssistantProposal bool
+	SpecialistOnly    bool
 	ExternalOnly      bool
 	SubmitsGeneration bool // 执行一次会创建付费生成任务。
 	ReplaySafe        bool
@@ -65,6 +66,7 @@ type Descriptor struct {
 	AssistantModes    []string        `json:"assistantModes"`
 	Replay            string          `json:"replay"`
 	SubmitsGeneration bool            `json:"submitsGeneration,omitempty"`
+	SpecialistOnly    bool            `json:"specialistOnly,omitempty"`
 }
 
 // Registry 持有全部操作定义；写操作必须在事务里执行，保证与操作记录同提交。
@@ -95,6 +97,9 @@ func (r *Registry) List(caller Caller) []Descriptor {
 	}
 	out := make([]Descriptor, 0, len(r.ops))
 	for _, op := range r.ops {
+		if op.SpecialistOnly && (caller.Kind != CallerAssistant || !caller.DiscoverSpecialistTools) {
+			continue
+		}
 		if caller.ReadOnly && !op.ReadOnly {
 			continue
 		}
@@ -126,7 +131,7 @@ func (op *Op) Descriptor() Descriptor {
 	if (op.ReadOnly || op.ReplaySafe) && !op.ReplayUnsafe {
 		replay = "safe"
 	}
-	return Descriptor{ID: op.ID, Summary: op.Summary, ReadOnly: op.ReadOnly, Scope: op.Scope, Params: op.writeAwareParams(), AssistantModes: op.assistantModes(), Replay: replay, SubmitsGeneration: op.SubmitsGeneration}
+	return Descriptor{ID: op.ID, Summary: op.Summary, ReadOnly: op.ReadOnly, Scope: op.Scope, Params: op.writeAwareParams(), AssistantModes: op.assistantModes(), Replay: replay, SubmitsGeneration: op.SubmitsGeneration, SpecialistOnly: op.SpecialistOnly}
 }
 
 func (op *Op) assistantModes() []string {
@@ -208,6 +213,9 @@ func (r *Registry) Execute(req Request) (Result, error) {
 	if op.ExternalOnly && caller.Kind == CallerAssistant {
 		return Result{}, PermissionDenied("scope_denied", "本轮助手权限不允许该操作")
 	}
+	if op.SpecialistOnly && caller.Specialist == nil {
+		return Result{}, PermissionDenied("scope_denied", "该操作仅开放给获准的专员")
+	}
 	if caller.ReadOnly && !op.ReadOnly {
 		return Result{}, newError(CodeReadOnly, "read_only_client", "该客户端为只读模式，不能执行写操作: "+op.ID, nil)
 	}
@@ -218,6 +226,22 @@ func (r *Registry) Execute(req Request) (Result, error) {
 	if len(params) == 0 {
 		params = json.RawMessage("{}")
 	}
+	if actor := caller.Specialist; actor != nil {
+		scope, ok := caller.Scope.(interface{ CurrentCanvasID() string })
+		if caller.Kind != CallerAssistant || !ok || req.TurnID == "" {
+			return Result{}, PermissionDenied("scope_denied", "专员操作需要已鉴权的当前助手轮次")
+		}
+		if !actor.Valid() {
+			return Result{}, InvalidArg("invalid_specialist", "专员身份无效")
+		}
+		var target struct {
+			CanvasID string `json:"canvasId"`
+		}
+		if !actor.CanCall(op.ID) || json.Unmarshal(params, &target) != nil || target.CanvasID == "" || target.CanvasID != scope.CurrentCanvasID() {
+			return Result{}, PermissionDenied("scope_denied", "专员只能在当前画布使用获准的工具")
+		}
+	}
+	receiptRequired := !op.ReadOnly || (caller.Specialist != nil && op.AssistantProposal)
 	opID := strings.TrimSpace(req.OpID)
 	if !op.ReadOnly {
 		schemaParams, schemaOpID, err := splitOperationID(params)
@@ -233,7 +257,7 @@ func (r *Registry) Execute(req Request) (Result, error) {
 			opID = schemaOpID
 		}
 	}
-	if !op.ReadOnly && opID == "" {
+	if receiptRequired && opID == "" {
 		return Result{}, InvalidArg("missing_op_id", "写操作必须提供 opId 作为幂等键")
 	}
 	if op.ID == "canvas.task.bind" {
@@ -250,7 +274,7 @@ func (r *Registry) Execute(req Request) (Result, error) {
 			return Result{}, InvalidArg("effect_identity_mismatch", "写操作 opId 必须是 attach-message:任务:消息:输出序号")
 		}
 	}
-	if op.ReadOnly && strings.TrimSpace(req.OpID) != "" {
+	if !receiptRequired && strings.TrimSpace(req.OpID) != "" {
 		return Result{}, InvalidArg("unexpected_op_id", "只读操作不支持 opId")
 	}
 	if caller.Scope != nil {
@@ -273,9 +297,7 @@ func (r *Registry) Execute(req Request) (Result, error) {
 			}
 		}
 	}
-	if op.ReadOnly {
-		opID = ""
-	}
+
 	runCtx := req.Context
 	if runCtx == nil {
 		runCtx = context.Background()
@@ -286,11 +308,16 @@ func (r *Registry) Execute(req Request) (Result, error) {
 	if rawHash != canonicalHash {
 		alternateHash = rawHash
 	}
+	if caller.Specialist != nil {
+		identity, _ := json.Marshal(caller.Specialist)
+		canonicalHash = PayloadHash(req.TurnID+"\x00"+string(identity), []byte(canonicalHash))
+		alternateHash = ""
+	}
 	var target struct {
 		CanvasID         string `json:"canvasId"`
 		ExpectedRevision *int64 `json:"expectedRevision"`
 	}
-	if !op.ReadOnly {
+	if receiptRequired || caller.Specialist != nil || (req.TurnID != "" && op.ID == "canvas.generation.propose") {
 		_ = json.Unmarshal(params, &target)
 		if strings.TrimSpace(req.TurnID) != "" && strings.TrimSpace(target.CanvasID) == "" {
 			return Result{}, InvalidArg("missing_turn_canvas", "助手写入必须指定当前画布")
@@ -300,6 +327,7 @@ func (r *Registry) Execute(req Request) (Result, error) {
 	var pendingWrite *ExternalCanvasWrite
 	var activeDomain Domain
 	runReq := RunRequest{
+		CurrentTurnOnly:      caller.Specialist != nil,
 		UserID:               req.UserID,
 		OpID:                 opID,
 		Op:                   op.ID,
@@ -329,7 +357,11 @@ func (r *Registry) Execute(req Request) (Result, error) {
 		// 撤销外部写入本身是回退动作，不能再记成一次新的外部写入。
 		trackCanvasWrite := !op.ReadOnly && op.ID != "skill.script.run" && op.ID != "canvas.external.write.undo" && strings.TrimSpace(target.CanvasID) != ""
 		if trackCanvasWrite {
-			beforeCanvasRaw, _ = domain.UserCanvasProject(req.UserID, target.CanvasID)
+			var err error
+			beforeCanvasRaw, err = domain.UserCanvasProject(req.UserID, target.CanvasID)
+			if caller.Specialist != nil && err != nil {
+				return nil, AsError(err)
+			}
 		}
 		execCtx := &Context{Context: runCtx, UserID: req.UserID, Caller: caller, Domain: domain, OperationID: opID, TurnID: req.TurnID, Store: r.store, Binder: r.binder}
 		if controller, ok := r.binder.(TaskController); ok {
@@ -350,7 +382,11 @@ func (r *Registry) Execute(req Request) (Result, error) {
 				}
 			}
 		} else if trackCanvasWrite && len(beforeCanvasRaw) > 0 {
-			if afterCanvasRaw, afterErr := domain.UserCanvasProject(req.UserID, target.CanvasID); afterErr == nil {
+			afterCanvasRaw, afterErr := domain.UserCanvasProject(req.UserID, target.CanvasID)
+			if caller.Specialist != nil && afterErr != nil {
+				return nil, AsError(afterErr)
+			}
+			if afterErr == nil {
 				if write, changed := BuildCanvasWriteRecord(opID, op.ID, target.CanvasID, req.TurnID, caller, beforeCanvasRaw, afterCanvasRaw); changed {
 					pendingWrite = write
 				}

@@ -60,13 +60,16 @@ describe("LibTV visual fixtures", () => {
     });
 
     test("generating fixture exposes a running task with progress metadata", () => {
-        const [image] = createLibTvGeneratingFixture();
-        expect(image.type).toBe(CanvasNodeType.Image);
+        const nodes = createLibTvGeneratingFixture();
+        const [image] = nodes;
+        expect(nodes.map(node => node.type)).toEqual([CanvasNodeType.Image, CanvasNodeType.Video, CanvasNodeType.Audio, CanvasNodeType.Text]);
+        expect(nodes.every(node => node.metadata?.status === "loading" && node.metadata.taskStatus === "running")).toBe(true);
+        expect(new Set(nodes.map(node => node.metadata?.taskId)).size).toBe(nodes.length);
         expect(image.metadata?.fixture).toBe("libtv-generating");
         expect(image.metadata?.status).toBe("loading");
         expect(image.metadata?.taskStatus).toBe("running");
         expect(image.metadata?.taskId).toBe("libtv-fixture-task-42");
-        expect(image.metadata?.taskCreatedAt).toBe(new Date(0).toISOString());
+        expect(Number.isFinite(Date.parse(image.metadata?.taskCreatedAt || ""))).toBe(true);
         expect(image.metadata?.taskProgress).toBe(42);
         expect(image.metadata?.taskStage).toBe("正在生成画面");
     });

@@ -186,6 +186,27 @@ test("a pending canvas save that settles within the wait continues to confirmati
     expect(confirmed.nodes[0].metadata?.prompt).toBe("original");
 });
 
+test("a specialist proposal accepts a later saved canvas revision after a sibling write", async () => {
+    const scoped = { ...proposal, specialist: { taskId: "visual-first", role: "visual" as const, revision: 1, dependencyVersions: {} } };
+    const saved = fixture();
+    saved.canvasRevision++;
+    saved.nodes[1].position.x = 20;
+    const live = structuredClone(saved);
+    live.canvasHasUnconfirmedEdits = true;
+    let waits = 0;
+    const confirmed = await prepareAssistantProposalSnapshot(scoped, () => live, async () => saved, {
+        sleep: async () => { waits++; live.canvasHasUnconfirmedEdits = false; },
+    });
+    expect(waits).toBe(1);
+    expect(confirmed.nodes[1].position.x).toBe(20);
+    expect(await blockedReason(prepareAssistantProposalSnapshot(proposal, () => live, async () => saved, noWait))).toBe("canvas_changed");
+    live.nodes[0].metadata!.prompt = "unsaved editor text";
+    expect(await blockedReason(prepareAssistantProposalSnapshot(scoped, () => live, async () => saved, noWait))).toBe("content_mismatch");
+    live.nodes[0].metadata!.prompt = saved.nodes[0].metadata!.prompt;
+    saved.modelConfigRevision++;
+    expect(await blockedReason(prepareAssistantProposalSnapshot(scoped, () => live, async () => saved, noWait))).toBe("settings_changed");
+});
+
 test("a pending canvas save gives up after the wait budget with canvas_saving", async () => {
     const live = fixture();
     live.canvasHasUnconfirmedEdits = true;

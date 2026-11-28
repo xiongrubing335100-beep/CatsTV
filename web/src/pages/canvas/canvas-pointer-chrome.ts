@@ -1,4 +1,4 @@
-import { canOpenCanvasNodePromptPanel, isCanvasMediaResultNode } from "@/lib/canvas/canvas-node-semantics";
+import { canOpenCanvasNodePromptPanel, canShowCanvasMediaStarter, isCanvasMediaResultNode } from "@/lib/canvas/canvas-node-semantics";
 import type { CanvasNodeData } from "@/types/canvas";
 
 export type CanvasNodeDragEndChrome = {
@@ -7,7 +7,7 @@ export type CanvasNodeDragEndChrome = {
 };
 
 export function canvasNodeDragEndChrome(node: CanvasNodeData | undefined): CanvasNodeDragEndChrome {
-    if (!node || !canOpenCanvasNodePromptPanel(node)) {
+    if (!node || isCanvasMediaResultNode(node) || canShowCanvasMediaStarter(node) || !canOpenCanvasNodePromptPanel(node)) {
         return {
             dialogNodeId: null,
             toolbarNodeId: node && isCanvasMediaResultNode(node) ? node.id : undefined,

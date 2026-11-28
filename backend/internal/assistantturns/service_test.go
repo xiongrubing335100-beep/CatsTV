@@ -916,3 +916,15 @@ func TestStoryboardRowUpdateReceiptEdgesReconstructAndUndo(t *testing.T) {
 		t.Fatalf("undo restore: %#v", restored)
 	}
 }
+
+func TestSettledLegacyHistoryWithoutDatabaseHasNoSpecialistWrites(t *testing.T) {
+	dir := t.TempDir()
+	const id = "bcda1234"
+	if err := os.WriteFile(filepath.Join(dir, id+".json"), []byte(`{"turnId":"bcda1234","userId":"local","canvasId":"canvas","state":"settled"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	state, err := assistantturns.New(nil, nil, dir).History("local", "canvas", id)
+	if err != nil || state == nil || len(state.SpecialistWrites) != 0 {
+		t.Fatalf("legacy history: %+v %v", state, err)
+	}
+}

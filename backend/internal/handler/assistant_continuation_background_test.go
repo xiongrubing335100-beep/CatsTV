@@ -111,7 +111,7 @@ func TestAssistantBackgroundContinuationHTTPUnknownAdmissionDoesNotFinalize(t *t
 				t.Fatal("uncertain observer response was reported as completed")
 			}
 			input := <-received
-			if input["turnId"] != row.TurnID || input["requestId"] != row.RequestID || input["continuationId"] != row.ID || input["sessionId"] != row.SessionID || input["permissionMode"] != "canvas" || input["message"] != assistantturns.ContinuationMessage {
+			if input["turnId"] != row.TurnID || input["requestId"] != row.RequestID || input["continuationId"] != row.ID || input["sessionId"] != row.SessionID || input["sourceTurnId"] != row.SourceTurnID || input["permissionMode"] != "canvas" || input["message"] != assistantturns.ContinuationMessage {
 				t.Fatalf("wrong trusted envelope: %+v", input)
 			}
 			for _, field := range []string{"references", "attachments", "skills"} {

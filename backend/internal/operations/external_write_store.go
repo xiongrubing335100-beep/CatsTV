@@ -12,10 +12,11 @@ import (
 
 	"gorm.io/gorm"
 
+	"infinite-canvas/backend/internal/assistantturns"
 	"infinite-canvas/backend/internal/model"
 )
 
-const canvasWriteOpName = "canvas.external.write"
+const canvasWriteOpName = assistantturns.CanvasWriteJournalOp
 
 func canvasWriteOpID(opID string) string {
 	return "external-write:" + strings.TrimSpace(opID)
@@ -29,31 +30,33 @@ type CanvasNodeRef struct {
 }
 
 type ExternalCanvasWrite struct {
-	OpID            string          `json:"opId"`
-	CanvasID        string          `json:"canvasId"`
-	Op              string          `json:"op"`
-	CallerKind      CallerKind      `json:"callerKind"`
-	ClientID        string          `json:"clientId,omitempty"`
-	ClientLabel     string          `json:"clientLabel"`
-	TurnID          string          `json:"turnId,omitempty"`
-	RevisionBefore  int64           `json:"revisionBefore"`
-	RevisionAfter   int64           `json:"revisionAfter"`
-	Summary         string          `json:"summary"`
-	ChangedNodeIDs  []string        `json:"changedNodeIds"`
-	CreatedNodeIDs  []string        `json:"createdNodeIds,omitempty"`
-	UpdatedNodeIDs  []string        `json:"updatedNodeIds,omitempty"`
-	DeletedNodeIDs  []string        `json:"deletedNodeIds,omitempty"`
-	CreatedEdgeIDs  []string        `json:"createdEdgeIds,omitempty"`
-	DeletedEdgeIDs  []string        `json:"deletedEdgeIds,omitempty"`
-	TimelineUpdated bool            `json:"timelineUpdated,omitempty"`
-	DocumentUpdated bool            `json:"documentUpdated,omitempty"`
-	ModifiedNodes   []CanvasNodeRef `json:"modifiedNodes,omitempty"`
-	BeforeDocument  json.RawMessage `json:"beforeDocument,omitempty"`
-	AfterDocument   json.RawMessage `json:"afterDocument,omitempty"`
-	Undone          bool            `json:"undone"`
-	UndoneRevision  int64           `json:"undoneRevision,omitempty"`
-	CreatedAt       string          `json:"createdAt"`
-	UpdatedAt       string          `json:"updatedAt"`
+	Actor           *assistantturns.SpecialistActor `json:"actor,omitempty"`
+	Positions       []assistantturns.PositionDelta  `json:"positions,omitempty"`
+	OpID            string                          `json:"opId"`
+	CanvasID        string                          `json:"canvasId"`
+	Op              string                          `json:"op"`
+	CallerKind      CallerKind                      `json:"callerKind"`
+	ClientID        string                          `json:"clientId,omitempty"`
+	ClientLabel     string                          `json:"clientLabel"`
+	TurnID          string                          `json:"turnId,omitempty"`
+	RevisionBefore  int64                           `json:"revisionBefore"`
+	RevisionAfter   int64                           `json:"revisionAfter"`
+	Summary         string                          `json:"summary"`
+	ChangedNodeIDs  []string                        `json:"changedNodeIds"`
+	CreatedNodeIDs  []string                        `json:"createdNodeIds,omitempty"`
+	UpdatedNodeIDs  []string                        `json:"updatedNodeIds,omitempty"`
+	DeletedNodeIDs  []string                        `json:"deletedNodeIds,omitempty"`
+	CreatedEdgeIDs  []string                        `json:"createdEdgeIds,omitempty"`
+	DeletedEdgeIDs  []string                        `json:"deletedEdgeIds,omitempty"`
+	TimelineUpdated bool                            `json:"timelineUpdated,omitempty"`
+	DocumentUpdated bool                            `json:"documentUpdated,omitempty"`
+	ModifiedNodes   []CanvasNodeRef                 `json:"modifiedNodes,omitempty"`
+	BeforeDocument  json.RawMessage                 `json:"beforeDocument,omitempty"`
+	AfterDocument   json.RawMessage                 `json:"afterDocument,omitempty"`
+	Undone          bool                            `json:"undone"`
+	UndoneRevision  int64                           `json:"undoneRevision,omitempty"`
+	CreatedAt       string                          `json:"createdAt"`
+	UpdatedAt       string                          `json:"updatedAt"`
 }
 
 type ExternalCanvasWriteUndoResult struct {
@@ -147,19 +150,13 @@ func BuildCanvasWriteRecord(opID, opName, canvasID, turnID string, caller Caller
 	if revAfter <= revBefore {
 		return nil, false
 	}
-	createdIDs, updatedIDs, deletedIDs, modifiedNodes := diffCanvasNodes(beforeDoc, afterDoc)
+	nodes := diffCanvasNodes(beforeDoc, afterDoc, caller.Specialist != nil)
 	createdEdges, deletedEdges := diffCanvasEdges(beforeDoc, afterDoc)
 	timelineUpdated := !reflect.DeepEqual(beforeDoc["timeline"], afterDoc["timeline"])
-	changedIDs := make([]string, 0, len(createdIDs)+len(updatedIDs)+len(deletedIDs))
-	for _, list := range [][]string{createdIDs, updatedIDs, deletedIDs} {
-		for _, id := range list {
-			if id != "" && !slices.Contains(changedIDs, id) {
-				changedIDs = append(changedIDs, id)
-			}
-		}
-	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	write := &ExternalCanvasWrite{
+		Actor:           caller.Specialist,
+		Positions:       nodes.positions,
 		OpID:            strings.TrimSpace(opID),
 		CanvasID:        strings.TrimSpace(canvasID),
 		Op:              strings.TrimSpace(opName),
@@ -169,66 +166,22 @@ func BuildCanvasWriteRecord(opID, opName, canvasID, turnID string, caller Caller
 		TurnID:          strings.TrimSpace(turnID),
 		RevisionBefore:  revBefore,
 		RevisionAfter:   revAfter,
-		Summary:         summarizeCanvasWrite(opName, modifiedNodes, createdEdges, deletedEdges, timelineUpdated),
-		ChangedNodeIDs:  changedIDs,
-		CreatedNodeIDs:  createdIDs,
-		UpdatedNodeIDs:  updatedIDs,
-		DeletedNodeIDs:  deletedIDs,
+		Summary:         summarizeCanvasWrite(opName, nodes.modified, createdEdges, deletedEdges, timelineUpdated),
+		ChangedNodeIDs:  nodes.changedIDs(),
+		CreatedNodeIDs:  nodes.created,
+		UpdatedNodeIDs:  nodes.updated,
+		DeletedNodeIDs:  nodes.deleted,
 		CreatedEdgeIDs:  createdEdges,
 		DeletedEdgeIDs:  deletedEdges,
 		TimelineUpdated: timelineUpdated,
 		DocumentUpdated: opName == "canvas.document.commit" || opName == "canvas.document.patch",
-		ModifiedNodes:   modifiedNodes,
+		ModifiedNodes:   nodes.modified,
 		BeforeDocument:  append(json.RawMessage(nil), beforeRaw...),
 		AfterDocument:   append(json.RawMessage(nil), afterRaw...),
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	}
 	return write, true
-}
-
-func diffCanvasNodes(beforeDoc, afterDoc map[string]any) (created, updated, deleted []string, modified []CanvasNodeRef) {
-	beforeByID := map[string]map[string]any{}
-	beforeOrder := []string{}
-	for _, raw := range canvasNodes(beforeDoc) {
-		node, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		id, _ := node["id"].(string)
-		if id == "" {
-			continue
-		}
-		beforeByID[id] = node
-		beforeOrder = append(beforeOrder, id)
-	}
-	afterByID := map[string]map[string]any{}
-	for _, raw := range canvasNodes(afterDoc) {
-		node, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		id, _ := node["id"].(string)
-		if id == "" {
-			continue
-		}
-		afterByID[id] = node
-		prev, existed := beforeByID[id]
-		if !existed {
-			created = append(created, id)
-			modified = append(modified, nodeRefFromMap(node, "created"))
-		} else if !reflect.DeepEqual(prev, node) {
-			updated = append(updated, id)
-			modified = append(modified, nodeRefFromMap(node, "updated"))
-		}
-	}
-	for _, id := range beforeOrder {
-		if _, exists := afterByID[id]; !exists {
-			deleted = append(deleted, id)
-			modified = append(modified, nodeRefFromMap(beforeByID[id], "deleted"))
-		}
-	}
-	return created, updated, deleted, modified
 }
 
 func diffCanvasEdges(beforeDoc, afterDoc map[string]any) (created, deleted []string) {
@@ -336,6 +289,11 @@ func UpsertCanvasWriteInTx(tx *gorm.DB, userID string, write ExternalCanvasWrite
 		toStore.BeforeDocument = nil
 		toStore.AfterDocument = nil
 	}
+	journalTurn := ""
+	if write.Actor != nil && len(write.Positions) > 0 {
+		status = assistantturns.SpecialistJournalStatus
+		journalTurn = write.TurnID
+	}
 	encoded, err := json.Marshal(toStore)
 	if err != nil {
 		return err
@@ -348,6 +306,7 @@ func UpsertCanvasWriteInTx(tx *gorm.DB, userID string, write ExternalCanvasWrite
 			UserID:      userID,
 			OpID:        recordID,
 			Op:          canvasWriteOpName,
+			TurnID:      journalTurn,
 			PayloadHash: strings.TrimSpace(write.CanvasID),
 			Status:      status,
 			ResultJSON:  string(encoded),
@@ -762,18 +721,12 @@ func EnrichCanvasConflictErrorInTx(tx *gorm.DB, domain Domain, userID, canvasID 
 			if len(baselineRaw) > 0 {
 				var baseDoc map[string]any
 				if json.Unmarshal(baselineRaw, &baseDoc) == nil {
-					cIDs, uIDs, dIDs, refs := diffCanvasNodes(baseDoc, currentDoc)
-					if len(refs) > 0 {
-						modifiedNodes = refs
-						modifiedNodeIDs = make([]string, 0, len(cIDs)+len(uIDs)+len(dIDs))
-						for _, list := range [][]string{cIDs, uIDs, dIDs} {
-							for _, id := range list {
-								if id != "" && !slices.Contains(modifiedNodeIDs, id) {
-									modifiedNodeIDs = append(modifiedNodeIDs, id)
-								}
-							}
-						}
+					changes := diffCanvasNodes(baseDoc, currentDoc, false)
+					if len(changes.modified) > 0 {
+						modifiedNodes = changes.modified
+						modifiedNodeIDs = changes.changedIDs()
 					}
+
 				}
 			}
 		}

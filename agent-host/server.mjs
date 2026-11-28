@@ -6,23 +6,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent';
-import { createModels } from '@earendil-works/pi-ai/models';
+import { SessionManager } from '@earendil-works/pi-coding-agent';
 import { createDurableSessionStore, durableLifecycleState, durableStreamEvents, isCorruptSessionArtifactError, isDurableSessionId, publicDurableTurn, TRANSIENT_UNRESUMABLE_REASONS } from './durable-session-owner.mjs';
 import { createDurableTurnProjection } from './durable-turn-projection.mjs';
-import { createDurableTurnBudget } from './durable-turn-budget.mjs';
-import { parseHostBaseUrlEnv, providerRegistration, providerUnavailableReason, resolveHostModelRequestUrl,
-  turnContextPrefix, unflushedSessionHistory, toolCallCapabilityContext } from './canvas-turn.mjs';
-import { budgetError, spendModelRequest } from './request-budget.mjs';
-import { createDurableRequestBudget } from './durable-request-budget.mjs';
+import { turnContextPrefix, unflushedSessionHistory, toolCallCapabilityContext } from './canvas-turn.mjs';
+import { createModelDispatch } from './model-dispatch.mjs';
 import { createOperationBridge } from './operation-bridge.mjs';
 import { createLegacyHistory } from './session-owner.mjs';
-import { adaptMediaRequest, attachmentContent, trustedMediaSources, mediaCapabilityContext } from './media-content.mjs';
-import {nativeSourceKey} from './native-history.mjs';
+import { attachmentContent, mediaCapabilityContext } from './media-content.mjs';
 import { createNativePartStore } from './native-part-store.mjs';
-import { fetchModelWithProgressIdle } from './model-stream-idle.mjs';
-import { createDispatchDiagnostics } from './dispatch-diagnostics.mjs';
 import { createPluginPackageController } from './plugin-packages.mjs';
+import { GOAL_DELIVERY_TOOL } from './goal-delivery.mjs';
+import { GOAL_TEAM_TOOL } from './goal-team-tool.mjs';
+import { GOAL_MEDIA_TOOL } from './goal-media.mjs';
+import { readJsonBody, respond, respondStoreError } from './host-http.mjs';
 
 // SDK imports install npm undici's direct dispatcher. Restore Node's public env
 // proxy support after imports, before any SDK/ops request or fetch wrapper runs.
@@ -46,17 +43,7 @@ if (!LISTEN_FD && !PORT_RAW && !LISTEN_PIPE) {
 const PORT = Number(PORT_RAW || 0);
 const MODEL_ID = (process.env.BEEFTV_AGENT_MODEL || '').trim();
 const MODEL_API = (process.env.BEEFTV_AGENT_API || 'openai-completions').trim();
-const { baseUrl: BASE_URL, isRaw: IS_RAW_BASE_URL } = parseHostBaseUrlEnv(process.env.BEEFTV_AGENT_BASE_URL || '');
-const API_KEY = process.env.BEEFTV_AGENT_API_KEY || '';
-// Thinking shares this ceiling with the answer (pi-ai adds its budget within it).
-const MAX_OUTPUT_TOKENS = Number(process.env.BEEFTV_AGENT_MAX_TOKENS || 16384);
-const CONTEXT_WINDOW = Number(process.env.BEEFTV_AGENT_CONTEXT_WINDOW || 200000);
-const MAX_REQUESTS_PER_TURN = Number(process.env.BEEFTV_AGENT_MAX_REQUESTS_PER_TURN || 40);
-const MAX_TOOL_STEPS_PER_TURN = Number(process.env.BEEFTV_AGENT_MAX_TOOL_STEPS_PER_TURN || 40);
-const LIFETIME_REQUEST_BUDGET = Number(process.env.BEEFTV_AGENT_TOTAL_REQUEST_BUDGET || 0);
-const MAX_BODY_BYTES = 64 * 1024;
 const READ_ONLY_MODE = process.env.BEEFTV_AGENT_READ_ONLY === '1';
-const PROVIDER_ID = 'beeftv';
 
 for (const [name, value] of Object.entries({ BEEFTV_AGENT_HOST_TOKEN: HOST_TOKEN,
   BEEFTV_AGENT_DATA_DIR: DATA_DIR })) {
@@ -64,114 +51,12 @@ for (const [name, value] of Object.entries({ BEEFTV_AGENT_HOST_TOKEN: HOST_TOKEN
 }
 const SESSION_ROOT = path.join(DATA_DIR, 'sessions');
 const RUN_ID = crypto.randomUUID();
-const AGENT_DIR = path.join(DATA_DIR, 'pi-agent');
 const WORKSPACE_ROOT = path.join(DATA_DIR, 'workspace');
 fs.mkdirSync(SESSION_ROOT, { recursive: true });
-fs.mkdirSync(AGENT_DIR, { recursive: true });
 fs.mkdirSync(WORKSPACE_ROOT, { recursive: true });
 
-let providerReason = '';
-let MODEL = null;
-let modelRuntime = null;
-
-async function initializeModel() {
-  providerReason = providerUnavailableReason({ modelId: MODEL_ID, baseUrl: BASE_URL, apiKey: API_KEY, api: MODEL_API });
-  if (providerReason) return;
-  try {
-    modelRuntime = await ModelRuntime.create({
-      authPath: path.join(AGENT_DIR, 'auth.json'), modelsPath: null, refreshOnCreate: false,
-    });
-    modelRuntime.registerProvider(PROVIDER_ID, providerRegistration({
-      api: MODEL_API, baseUrl: BASE_URL, modelId: MODEL_ID,
-      maxTokens: MAX_OUTPUT_TOKENS, contextWindow: CONTEXT_WINDOW,
-    }));
-    MODEL = modelRuntime.getModel(PROVIDER_ID, MODEL_ID);
-    if (!MODEL) { providerReason = 'model_not_configured'; return; }
-    providerReason = '';
-  } catch (error) {
-    providerReason = 'model_not_configured';
-    console.error(`agent-host: 模型初始化失败 ${error?.message || error}`);
-  }
-}
-
-const outbound = [];
-const ledgerPath = path.join(DATA_DIR, 'agent-requests.jsonl');
-const dispatchDiagnostics = createDispatchDiagnostics(ledgerPath, RUN_ID);
-let dispatched = 0;
-
-const lifetimeBudgetPath = path.join(DATA_DIR, 'agent-request-budget.json');
-const lifetimeBudget = createDurableRequestBudget({ limit: LIFETIME_REQUEST_BUDGET, file: lifetimeBudgetPath });
-
 const turnBudgetContext = new AsyncLocalStorage();
-const nativePartStore = createNativePartStore({directory:path.join(DATA_DIR,'native-parts')});
-
-const BASE_ORIGIN = BASE_URL ? new URL(BASE_URL).origin : '';
-const realFetch = globalThis.fetch;
-globalThis.fetch = async (input, options = {}) => {
-  const raw = typeof input === 'string' ? input : input.url;
-  const resolvedRaw = resolveHostModelRequestUrl(raw, { baseUrl: BASE_URL, isRaw: IS_RAW_BASE_URL, api: MODEL_API });
-  if (resolvedRaw !== raw) {
-    input = typeof input === 'string' ? resolvedRaw : new Request(resolvedRaw, input);
-  }
-  let parsed = null;
-  try { parsed = new URL(resolvedRaw); } catch { parsed = null; }
-  const isModelCall = !!BASE_ORIGIN && parsed && parsed.origin === BASE_ORIGIN;
-  if (isModelCall) {
-    // Transform at the real dispatch boundary; extension errors are caught by pi.
-    const budget = turnBudgetContext.getStore();
-    let historicalKind='素材';
-    try {
-    if (options.body) {
-      const payload = JSON.parse(options.body);
-      const mediaOptions = {api:MODEL_API,modelId:MODEL_ID,nativePartStore,unpinnedSignatures:budget?.unpinnedSignatures};
-      for (const source of trustedMediaSources(payload,mediaOptions)) {
-        historicalKind=source.mediaKind;
-        if (!budget?.turnId || !budget.canvasId) throw new Error('media_authorization_missing');
-        let actual;
-        if(budget.sessionId) {
-          const pinned=budget.nativeHistory?.origins.get(`${source.toolCallId}:${nativeSourceKey(source)}`);
-          if(!pinned || (source.originTurnId && source.originTurnId!==pinned.originTurnId)) throw new Error('native_history_requires_reference');
-          const {toolCallId,originTurnId,...nativeSource}=source;
-          await ops.opsRequest('POST',`/assistant/runtime/turns/${encodeURIComponent(pinned.originTurnId)}/bind-session`,{sessionId:budget.sessionId,historical:pinned.historical,currentTurnId:budget.turnId,source:nativeSource});
-          actual=await ops.opsRequest('POST',`/assistant/runtime/turns/${encodeURIComponent(budget.turnId)}/native-rehydrate`,{sessionId:budget.sessionId,originTurnId:pinned.originTurnId,source:nativeSource});
-        } else {
-          actual=(await ops.opsRequest('POST','/ops/media.overview',{params:{canvasId:source.canvasId,
-            ...(source.nodeId ? {nodeId:source.nodeId}:{assetId:source.assetId}),resourceId:source.resourceId}},undefined,budget.turnId)).result;
-        }
-        if (actual.source.version !== source.version) throw new Error('media_content_changed');
-      }
-      options = {...options,body:JSON.stringify(adaptMediaRequest(payload,mediaOptions))};
-    }
-    } catch(error) {
-      const failure={reason:error.reason || 'native_history_unavailable',message:`历史${historicalKind}已不可用，请在新对话重新添加这份素材后再试。`};
-      if(budget) budget.failure=failure;
-      return new Response(JSON.stringify({error:{message:failure.message,type:'invalid_request_error',code:failure.reason}}),{status:400,headers:{'Content-Type':'application/json'}});
-    }
-    if (budget?.generation?.aborted || options.signal?.aborted) {
-      throw Object.assign(new Error('aborted'),{name:'AbortError'});
-    }
-    if (budget?.generation && !budget.generation.durable) budget.generation.modelEpoch = budget.generation.intentEpoch;
-    const turn = spendModelRequest(budget);
-    if (!turn.allowed) {
-      if (budget) budget.failure = turn;
-      throw budgetError(turn);
-    }
-    const lifetime = lifetimeBudget.reserve();
-    if (!lifetime.allowed) {
-      if (budget) { budget.requests -= 1; budget.failure = lifetime; }
-      throw budgetError(lifetime);
-    }
-    dispatched += 1;
-    let bodyModel = null;
-    try { bodyModel = JSON.parse(options.body || '{}').model || null; } catch { /* 非 JSON body */ }
-    const entry = { at: new Date().toISOString(), dispatchIndex: dispatched, origin: parsed.origin, path: parsed.pathname, model: bodyModel,
-      turnId: budget?.turnId, canvasId: budget?.canvasId, sessionId: budget?.sessionId, requestId: budget?.requestId };
-    outbound.push(entry);
-    if (outbound.length > 200) outbound.shift();
-    dispatchDiagnostics.record(entry);
-  }
-  return isModelCall ? fetchModelWithProgressIdle(input, options, {fetch: realFetch}) : realFetch(input, options);
-};
+const nativePartStore = createNativePartStore({ directory: path.join(DATA_DIR, 'native-parts') });
 
 const ops = createOperationBridge({
   opsUrl: OPS_URL,
@@ -184,10 +69,13 @@ const ops = createOperationBridge({
   nativePartStore,
 });
 
+const modelDispatch = createModelDispatch({ dataDir: DATA_DIR, runId: RUN_ID, modelId: MODEL_ID, api: MODEL_API,
+  ops, nativePartStore, turnBudgetContext });
+
 const legacy = createLegacyHistory({ sessionRoot: SESSION_ROOT, workspaceRoot: WORKSPACE_ROOT });
 
 const pluginController = createPluginPackageController({
-  getReservedToolNames: () => new Set([...ops.descriptors.keys(), 'plan_update', 'skill_load', 'canvas_timeline_deliver', 'goal_team_run']),
+  getReservedToolNames: () => new Set([...ops.descriptors.keys(), 'plan_update', 'skill_load', 'canvas_timeline_deliver', GOAL_TEAM_TOOL, GOAL_DELIVERY_TOOL, GOAL_MEDIA_TOOL]),
   fetchEnabledPackages: async () => {
     const data = await ops.opsRequest('GET', '/plugins/packages/enabled');
     return Array.isArray(data?.packages) ? data.packages : Array.isArray(data) ? data : [];
@@ -203,23 +91,13 @@ const durable = createDurableSessionStore({
   sessionRoot: SESSION_ROOT, workspaceRoot: WORKSPACE_ROOT, buildTools: ops.buildTools,
   legacy,
   extensions: () => pluginController.getExtensions(),
-  getModels: entry => {
-    const models = createModels();
-    const provider = modelRuntime?.getProvider(PROVIDER_ID);
-    if (!provider) return models;
-    const budgeted = fn => (...args) => {
-      if (!entry.budget) entry.budget = createDurableTurnBudget(entry,{maxRequests:MAX_REQUESTS_PER_TURN,maxToolSteps:MAX_TOOL_STEPS_PER_TURN});
-      entry.budget.sessionId=entry.sessionId; entry.budget.nativeHistory=entry.nativeHistory;
-    entry.budget.generation = entry.generation;
-      entry.budget.turnId = entry.turn.turnId; entry.budget.canvasId = entry.canvasId;
-      entry.budget.requestId = entry.input?.requestId;
-      return turnBudgetContext.run(entry.budget,()=>fn.call(provider,...args));
-    };
-    models.setProvider({...provider,stream:budgeted(provider.stream),streamSimple:budgeted(provider.streamSimple)});
-    return models;
-  },
-  getModelRef: () => ({ provider: PROVIDER_ID, modelId: MODEL_ID }),
+  getModels: modelDispatch.getModels,
+  getModelRef: modelDispatch.getModelRef,
   authorizeContinuation: ({id,turnId,sessionId}) => ops.opsRequest('POST',`/assistant/runtime/continuations/${encodeURIComponent(id)}/verify`,{turnId,sessionId}),
+  readGoalMedia: ({ turnId, sourceTurnId, canvasId, signal }) => ops.opsRequest('GET',
+    `/assistant/runtime/turns/${encodeURIComponent(turnId)}/production-status?${new URLSearchParams({ sourceTurnId, canvasId })}`, undefined, signal, turnId),
+  checkGoalRender: ({ turnId, signal, ...body }) =>
+    ops.opsRequest('POST', `/assistant/runtime/turns/${encodeURIComponent(turnId)}/goal-render-quality`, body, signal, turnId),
   skills: {
     readContext:async (entry,turnId) => ops.opsRequest('GET',`/assistant/runtime/canvases/${encodeURIComponent(entry.canvasId)}/skill-context?sessionId=${encodeURIComponent(entry.sessionId)}${turnId?`&turnId=${encodeURIComponent(turnId)}`:''}`),
     changeContext:async (entry,change,turnId) => ops.opsRequest('POST',`/assistant/runtime/canvases/${encodeURIComponent(entry.canvasId)}/skill-context`,{...change,sessionId:entry.sessionId,...(turnId?{turnId}:{})}),
@@ -238,21 +116,14 @@ const durable = createDurableSessionStore({
         (canvas.connections != null && !Array.isArray(canvas.connections))) throw new Error('invalid_canvas_read_result');
     return { ...canvas, nodes: canvas.nodes ?? [], connections: canvas.connections ?? [] };
   },
-  authorizeTurn: async ({canvasId, turnId,sessionId}) => {
-    const state = await ops.opsRequest('GET', `/assistant/runtime/turns/${encodeURIComponent(turnId)}`);
+  authorizeTurn: async ({canvasId, turnId,sessionId,includeUndoneTurns}) => {
+    const state = await ops.opsRequest('GET', `/assistant/runtime/turns/${encodeURIComponent(turnId)}${includeUndoneTurns ? '?includeUndoneTurns=1' : ''}`);
     if(sessionId && state.open) await ops.opsRequest('POST',`/assistant/runtime/turns/${encodeURIComponent(turnId)}/bind-session`,{sessionId});
     if (state.canvasId !== canvasId) throw Object.assign(new Error('turn_not_open'), {reason:'turn_not_open', details:state});
     return state;
   },
   completeTurn: ({turnId}) => ops.opsRequest('POST', `/assistant/runtime/turns/${encodeURIComponent(turnId)}/complete`, {}),
-  runWithBudget: (entry, fn) => {
-    if (!entry.budget) entry.budget = createDurableTurnBudget(entry,{maxRequests:MAX_REQUESTS_PER_TURN,maxToolSteps:MAX_TOOL_STEPS_PER_TURN});
-    entry.budget.sessionId=entry.sessionId; entry.budget.nativeHistory=entry.nativeHistory;
-    entry.budget.generation = entry.generation;
-    entry.budget.turnId = entry.turn.turnId; entry.budget.canvasId = entry.canvasId;
-    entry.budget.requestId = entry.input?.requestId;
-    return turnBudgetContext.run(entry.budget, fn);
-  },
+  runWithBudget: modelDispatch.runWithBudget,
 });
 
 function currentId(canvasId) {
@@ -347,69 +218,6 @@ function authorized(req) {
   return { ok: true };
 }
 
-async function readBody(req) {
-  let size = 0; const chunks = [];
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > MAX_BODY_BYTES) { const error = new Error('body too large'); error.tooLarge = true; throw error; }
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks).toString('utf8');
-}
-
-async function readJsonBody(req) {
-  const raw = await readBody(req);
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw Object.assign(new Error('invalid_request'), { reason: 'invalid_request' });
-    }
-    return parsed;
-  } catch (error) {
-    if (error?.reason === 'invalid_request') throw error;
-    throw Object.assign(new Error('invalid_request'), { reason: 'invalid_request' });
-  }
-}
-
-function respond(res, status, payload) {
-  res.writeHead(status, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify(payload));
-}
-
-function respondStoreError(res, error) {
-  if (error?.reason === 'invalid_request') {
-    respond(res, 400, { code: 400, reason: 'invalid_request' });
-    return true;
-  }
-  if (['skill_context_revision_conflict','skill_context_request_conflict','skill_scope_reset_pending','skill_context_changed','session_not_running','supplement_preparation_pending','submission_request_conflict'].includes(error?.reason)) {
-    respond(res,409,{code:409,reason:error.reason});return true;
-  }
-  if (['invalid_skill_context_action','invalid_skill_context_request','invalid_skill_selection','invalid_goal_revision'].includes(error?.reason)) {
-    respond(res,400,{code:400,reason:error.reason});return true;
-  }
-  if (error?.reason === 'session_busy') { respond(res, 409, { code: 409, reason: 'session_busy' }); return true; }
-  if (error?.reason === 'session_not_current') { respond(res, 409, { code: 409, reason: 'session_not_current' }); return true; }
-  if (error?.reason === 'session_not_found') { respond(res, 404, { code: 404, reason: 'session_not_found' }); return true; }
-  if (error?.reason === 'session_pointer_failed') {
-    respond(res, 500, { code: 500, reason: 'session_pointer_failed', message: String(error.message || error) });
-    return true;
-  }
-  if (error?.reason === 'session_pointer_unavailable') {
-    respond(res, 503, { code: 503, reason: 'session_pointer_unavailable' });
-    return true;
-  }
-  if (error?.reason === 'session_store_closed') {
-    respond(res, 503, { code: 503, reason: 'session_store_closed' });
-    return true;
-  }
-  if (isCorruptSessionArtifactError(error)) {
-    respond(res, 409, { code: 409, reason: error.reason || 'corrupt_session_manifest' });
-    return true;
-  }
-  return false;
-}
-
 function anySessionBusy() {
   for (const entry of durable.sessions.values()) if (durable.isEntryBusy(entry)) return true;
   return false;
@@ -425,14 +233,8 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && url.pathname === '/health') {
     if (!instanceOK(req)) { respond(res, 403, { code: 403, reason: 'instance_mismatch' }); return; }
     const persistenceSummary = durable.sessions.size === 0 ? 'ok' : [...new Set([...durable.sessions.values()].map((entry) => entry.persistence))].join(',');
-    const proof = instanceProof();
-    respond(res, 200, { ok: !providerReason, reason: providerReason || undefined,
-      sessions: durable.sessions.size, busy: anySessionBusy(), model: MODEL?.id || MODEL_ID, api: MODEL_API,
-      baseUrl: MODEL?.baseUrl || BASE_URL, persistence: persistenceSummary, runId: RUN_ID,
-      instance: proof || undefined,
-      requests: { dispatched, perTurnRequests: MAX_REQUESTS_PER_TURN, perTurnToolSteps: MAX_TOOL_STEPS_PER_TURN,
-        lifetimeBudget: lifetimeBudget.limit, lifetimeUsed: lifetimeBudget.used },
-      operations: ops.descriptors.size, readOnly: READ_ONLY_MODE, lastOutbound: outbound.at(-1) || null });
+    respond(res, 200, { ...modelDispatch.status(), sessions: durable.sessions.size, busy: anySessionBusy(),
+      persistence: persistenceSummary, runId: RUN_ID, instance: instanceProof() || undefined, operations: ops.descriptors.size, readOnly: READ_ONLY_MODE });
     return;
   }
   if (req.method === 'GET' && url.pathname === '/tools') {
@@ -753,7 +555,7 @@ const server = http.createServer(async (req, res) => {
       const currentSessionId = currentId(canvasId);
       if (
         (cleanKind === 'task_completed' || cleanKind === 'skill_script_completed') &&
-        !providerReason &&
+        !modelDispatch.reason &&
         !READ_ONLY_MODE &&
         currentSessionId &&
         isDurableSessionId(currentSessionId) &&
@@ -831,7 +633,7 @@ const server = http.createServer(async (req, res) => {
       }
 	  if (body.continuationId && (!requestedSessionId || chosen !== currentId(canvasId))) { respond(res,409,{reason:'session_not_current'}); return; }
       if (!canvasId || (!userText && !body.attachments?.length) || !turnId) { respond(res,400,{reason:'invalid_request'}); return; }
-      if (providerReason) { respond(res,503,{reason:providerReason}); return; }
+      if (modelDispatch.reason) { respond(res, 503, { reason: modelDispatch.reason }); return; }
       // A Stop naming this request, from before its arrival until the official submit, cancels it (durable submit).
       const requestId = body.requestId || turnId;
       // 权限只由 Go 回合记录决定：宿主和模型都不能自报。
@@ -916,7 +718,7 @@ if (LIFETIME_STDIN) {
   process.stdin.on('error', () => { void shutdown(); });
 }
 
-await initializeModel();
+await modelDispatch.initialize();
 try {
   const count = await ops.loadDescriptors();
   console.error(`agent-host: 载入 ${count} 个操作（readOnly=${READ_ONLY_MODE}）`);
@@ -929,7 +731,8 @@ function onListen() {
   const endpoint = typeof bound === 'string'
     ? 'local-pipe'
     : `http://127.0.0.1:${bound && typeof bound === 'object' ? bound.port : PORT}`;
-  console.log(`agent-host 已启动 ${endpoint} model=${MODEL?.id || MODEL_ID} api=${MODEL_API} baseUrl=${MODEL?.baseUrl || BASE_URL} ops=${OPS_URL} readOnly=${READ_ONLY_MODE} reason=${providerReason || 'ok'}`);
+  const { model, baseUrl, reason } = modelDispatch.status();
+  console.log(`agent-host 已启动 ${endpoint} model=${model} api=${MODEL_API} baseUrl=${baseUrl} ops=${OPS_URL} readOnly=${READ_ONLY_MODE} reason=${reason || 'ok'}`);
 }
 if (LISTEN_FD > 0) server.listen({ fd: LISTEN_FD }, onListen);
 else if (LISTEN_PIPE) {

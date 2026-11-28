@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { resetInterruptedGeneration } from "../src/lib/canvas/canvas-project-generation";
 import { imageGenerationChildPosition, repairOverlappingImageBatches } from "../src/lib/canvas/canvas-generation-layout";
 import { fitImageNodeToDecodedSize, nodeSizeFromRatio } from "../src/lib/canvas/canvas-node-size";
+import { createCanvasNode } from "../src/lib/canvas/canvas-project-domain";
 import { CanvasNodeType, type CanvasNodeData } from "../src/types/canvas";
 
 function batch(width: number, height: number, strideX: number, strideY: number, count = 4): CanvasNodeData[] {
@@ -97,6 +98,23 @@ test("reopening still gives empty media placeholders the minimum stage size", ()
     const [reopened] = resetInterruptedGeneration([empty]);
     expect(reopened!.width).toBeGreaterThanOrEqual(420);
     expect(reopened!.height).toBeGreaterThanOrEqual(236);
+});
+
+test("新建媒体的默认外框和手动拖宽尺寸在重开后保留，也保留生成比例偏好", () => {
+    const position = { x: 600, y: 400 };
+    const image = createCanvasNode(CanvasNodeType.Image, position, { size: "16:9" });
+    const video = createCanvasNode(CanvasNodeType.Video, position, { size: "9:16" });
+    expect(image.width).toBe(image.height);
+    expect(video.width / video.height).toBeCloseTo(16 / 9);
+    expect(resetInterruptedGeneration([image, video])).toEqual([image, video]);
+
+    const resized = [image, video].map(node => ({
+        ...node,
+        width: node.width + 160,
+        metadata: { ...node.metadata, manualSize: true },
+    }));
+    expect(resetInterruptedGeneration(resized)).toBe(resized);
+    expect(resized.map(node => node.metadata.size)).toEqual(["16:9", "9:16"]);
 });
 
 test("reopening keeps finished media that only stores a resource key", () => {

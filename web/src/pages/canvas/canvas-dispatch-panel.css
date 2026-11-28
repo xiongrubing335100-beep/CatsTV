@@ -1,0 +1,53 @@
+.canvas-dispatch .canvas-assistant-heading {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.canvas-dispatch-log { gap: var(--space-4); }
+.canvas-dispatch-log > p, .canvas-dispatch-message { color: var(--muted-foreground); }
+.canvas-dispatch-message { padding: 8px 14px; font-size: 12px; }
+.canvas-dispatch-message button { color: var(--foreground); text-decoration: underline; }
+.canvas-dispatch-goal { border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+.canvas-dispatch-goal h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.canvas-dispatch-goal ul { display: grid; gap: 4px; padding: 0; margin: 0; list-style: none; }
+
+.canvas-dispatch-task {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: center;
+    width: 100%;
+    gap: 8px;
+    padding: 7px 8px;
+    border-radius: var(--r-md);
+    color: var(--foreground);
+    text-align: start;
+}
+.canvas-dispatch-task strong { display: block; font-size: 13px; font-weight: 550; overflow-wrap: anywhere; }
+.canvas-dispatch :is(small, .canvas-dispatch-task > svg) { color: var(--muted-foreground); font-size: 12px; }
+.canvas-dispatch-task:hover, .canvas-dispatch-locate:hover { background: var(--surface-hover); }
+
+.canvas-dispatch-assignee { display: flex; align-items: center; gap: 8px; }
+.canvas-dispatch-assignee small { margin-inline-start: auto; }
+.canvas-dispatch-event { display: grid; gap: 12px; padding: 10px 0; overflow-wrap: anywhere; }
+.canvas-dispatch-event p { margin: 5px 0 0; white-space: pre-wrap; }
+.canvas-dispatch-event[data-kind="user"] { align-self: end; padding: 8px 12px; border-radius: var(--r-md); background: var(--muted); }
+.canvas-dispatch-locate { display: flex; align-items: center; align-self: start; gap: 6px; padding: 6px 8px; border-radius: var(--r-md); }
+
+.canvas-dispatch-composer {
+    display: flex;
+    align-items: end;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin: 10px 14px 14px;
+    padding: 8px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--border);
+    background: var(--muted);
+}
+.canvas-dispatch-composer textarea { min-width: 0; flex: 1; padding: 4px; resize: vertical; max-height: 140px; background: transparent; }
+.canvas-dispatch-composer > p { flex: 1 0 100%; color: var(--muted-foreground); font-size: 12px; }
+.canvas-dispatch-composer button { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--foreground); color: var(--background); }
+.canvas-dispatch-composer button:disabled { opacity: 0.32; }

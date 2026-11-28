@@ -1,8 +1,135 @@
-/* Freeze decorative motion while the camera moves, retaining animation phase. */
-[data-canvas-viewport-interacting="true"] [data-canvas-generation-progress] :is(.animate-spin, .canvas-node-progress-indeterminate) {
-    animation-play-state: paused;
+.canvas-node-generation-surface[data-generation-feedback] {
+    container-type: size;
+    overflow: hidden;
+    --generation-ink: color-mix(in srgb, currentColor 76%, var(--status-loading, currentColor));
 }
 
-[data-canvas-viewport-interacting="true"] [data-canvas-generation-progress] [role="progressbar"] > div {
-    transition: none;
+[data-generation-scene] {
+    position: relative;
+    display: grid;
+    place-items: center;
+    flex: 0 1 auto;
+    width: min(70%, 280px);
+    height: clamp(30px, 32cqh, 130px);
+    min-height: 22px;
+    overflow: hidden;
+    color: var(--generation-ink);
+    pointer-events: none;
+}
+
+[data-generation-scene="image"] {
+    border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+    border-radius: 9px;
+    background: color-mix(in srgb, currentColor 4%, transparent);
+}
+
+.canvas-generation-image-tiles {
+    position: absolute;
+    inset: 2px;
+    display: grid;
+    gap: 2px;
+    grid-template: repeat(3, 1fr) / repeat(4, 1fr);
+    overflow: hidden;
+    border-radius: 7px;
+}
+
+.canvas-generation-image-tiles i {
+    border-radius: 2px;
+    opacity: .35;
+    background: linear-gradient(150deg, currentColor, transparent 120%);
+    animation: canvas-generation-tile 3.4s ease-in-out infinite both;
+}
+
+.canvas-generation-image-tiles i:nth-child(4n + 1) { animation-delay: -.34s; }
+.canvas-generation-image-tiles i:nth-child(4n + 2) { animation-delay: -.16s; }
+.canvas-generation-image-tiles i:nth-child(4n) { animation-delay: .19s; }
+.canvas-generation-image-tiles i:nth-child(n + 5):nth-child(-n + 8) { background: linear-gradient(175deg, transparent, currentColor 140%); }
+.canvas-generation-image-tiles i:nth-child(n + 9) { background: linear-gradient(130deg, currentColor, transparent 150%); }
+
+.canvas-generation-exposure {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent 24%, color-mix(in srgb, currentColor 18%, transparent) 48%, currentColor 53%, transparent 54%);
+    animation: canvas-generation-exposure 3.4s cubic-bezier(.49,.12,.42,.91) infinite;
+}
+
+[data-generation-scene="video"] {
+    mask-image: linear-gradient(90deg, transparent, black 15%, black 85%, transparent);
+}
+
+.canvas-generation-film {
+    position: absolute;
+    inset-block: 3px;
+    inset-inline-start: 0;
+    display: flex;
+    width: 200%;
+    gap: 3px;
+    padding-block: 5px;
+    border-block: 1px dashed color-mix(in srgb, currentColor 40%, transparent);
+    animation: canvas-generation-film 5.8s linear infinite;
+}
+
+.canvas-generation-film i {
+    width: calc(12.5% - 3px);
+    border-radius: 4px;
+    border: 1px solid color-mix(in srgb, currentColor 21%, transparent);
+    background: linear-gradient(146deg, color-mix(in srgb, currentColor 23%, transparent), transparent 72%);
+}
+.canvas-generation-film i:nth-child(2n) { background: linear-gradient(32deg, color-mix(in srgb, currentColor 22%, transparent), transparent 78%); }
+.canvas-generation-film i:nth-child(4n + 3) { background: linear-gradient(166deg, transparent, color-mix(in srgb, currentColor 22%, transparent)); }
+.canvas-generation-playhead { position: absolute; inset-block: 0; left: 50%; width: 1px; background: currentColor; opacity: .68; }
+.canvas-generation-playhead::before { content: ""; position: absolute; inset: 0 auto auto -3px; width: 7px; height: 4px; border-radius: 2px; background: currentColor; }
+
+.canvas-generation-wave { display: flex; width: 90%; height: 88%; align-items: center; justify-content: center; gap: clamp(2px, 1cqw, 5px); }
+.canvas-generation-wave i {
+    width: clamp(1px, .8cqw, 3px);
+    height: 100%;
+    border-radius: 2px;
+    background: currentColor;
+    opacity: .72;
+    transform: scaleY(.25);
+    animation: canvas-generation-wave .84s ease-in-out infinite alternate;
+}
+.canvas-generation-wave i:nth-child(2n) { animation-delay: -.6s; }
+.canvas-generation-wave i:nth-child(3n) { animation-duration: 1.22s; animation-delay: -.38s; }
+.canvas-generation-wave i:nth-child(5n) { animation-duration: .6s; animation-delay: -.54s; }
+.canvas-generation-wave i:is(:nth-child(-n + 4), :nth-last-child(-n + 4)) { height: 47%; opacity: .42; }
+
+[data-generation-scene="text"] { align-content: center; justify-items: start; gap: clamp(3px, 2cqh, 8px); }
+[data-generation-scene="text"] i {
+    display: block;
+    width: 94%;
+    height: 3px;
+    border-radius: 2px;
+    background: currentColor;
+    transform-origin: left;
+    opacity: .45;
+    animation: canvas-generation-compose 3.8s ease-in-out infinite both;
+}
+[data-generation-scene="text"] i:nth-child(2) { width: 82%; animation-delay: .17s; }
+[data-generation-scene="text"] i:nth-child(3) { width: 89%; animation-delay: .35s; }
+[data-generation-scene="text"] i:nth-child(4) { width: 53%; animation-delay: .51s; }
+
+@keyframes canvas-generation-tile { 0%, 12%, 100% { opacity: .07; } 52%, 74% { opacity: .36; } }
+@keyframes canvas-generation-exposure {
+    0% { opacity: 0; transform: translateX(-55%); }
+    18%, 70% { opacity: .6; }
+    85%, 100% { opacity: 0; transform: translateX(55%); }
+}
+@keyframes canvas-generation-film { to { transform: translateX(-50%); } }
+@keyframes canvas-generation-wave { 0% { transform: scaleY(.17); } 55% { transform: scaleY(.47); } 100% { transform: scaleY(.84); } }
+@keyframes canvas-generation-compose {
+    0%, 9% { opacity: .12; transform: scaleX(.05); }
+    43%, 78% { opacity: .55; transform: scaleX(1); }
+    100% { opacity: .12; transform: scaleX(1); }
+}
+
+:is([data-canvas-viewport-interacting="true"], [data-canvas-node-dragging="true"]) [data-canvas-generation-progress] :is(.animate-spin, .canvas-node-progress-indeterminate, [data-generation-scene] *) {
+    animation-play-state: paused;
+}
+[data-canvas-viewport-interacting="true"] [data-canvas-generation-progress] [role="progressbar"] > div { transition: none; }
+
+@media (prefers-reduced-motion: reduce) {
+    [data-generation-scene] :is(i, .canvas-generation-film, .canvas-generation-exposure) { animation-name: none; }
+    .canvas-generation-exposure { opacity: 0; }
 }

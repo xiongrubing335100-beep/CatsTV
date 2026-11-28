@@ -24,25 +24,42 @@ test("generation cards freeze decorative motion and timer paints during gestures
             const viewport = document.querySelector<HTMLElement>("[data-canvas-viewport]")!;
             const card = viewport.querySelector<HTMLElement>("[data-canvas-generation-progress]")!;
             const animated = Array.from(viewport.querySelectorAll(".animate-spin, .canvas-node-progress-indeterminate"));
+            const scenes = Array.from(viewport.querySelectorAll("[data-generation-scene]"));
+            const effects = scenes.flatMap(scene => scene.getAnimations({ subtree: true }));
+            const allVisualMotionIs = (state: string) => effects.every(effect => effect.playState === state);
+            const names = scenes.map(scene => [...new Set(scene.getAnimations({ subtree: true }).map(effect => (effect as CSSAnimation).animationName))]);
             viewport.dataset.canvasViewportInteracting = "true";
+            await new Promise(requestAnimationFrame);
             const before = card.textContent;
             let mutations = 0;
             const observer = new MutationObserver(records => { mutations += records.length; });
             observer.observe(viewport, { subtree: true, childList: true, characterData: true });
-            const paused = animated.every(element => getComputedStyle(element).animationPlayState === "paused");
+            const paused = animated.every(element => getComputedStyle(element).animationPlayState === "paused") && allVisualMotionIs("paused");
             await new Promise(resolve => setTimeout(resolve, 2200));
             const during = card.textContent;
             observer.disconnect();
             delete viewport.dataset.canvasViewportInteracting;
-            const resumed = animated.every(element => getComputedStyle(element).animationPlayState === "running");
+            await new Promise(requestAnimationFrame);
+            const resumed = animated.every(element => getComputedStyle(element).animationPlayState === "running") && allVisualMotionIs("running");
             await new Promise(resolve => setTimeout(resolve, 1100));
-            return { paused, resumed, before, during, after: card.textContent, mutations, animations: animated.length };
+            return { paused, resumed, before, during, after: card.textContent, mutations, animations: animated.length,
+                names,
+            };
         });
         expect(result.animations).toBe(24);
+        expect(result.names).toEqual([
+            expect.arrayContaining(["canvas-generation-exposure"]),
+            expect.arrayContaining(["canvas-generation-film"]),
+            expect.arrayContaining(["canvas-generation-wave"]),
+            expect.arrayContaining(["canvas-generation-compose"]),
+        ]);
         expect(result.paused).toBe(true);
         expect(result.resumed).toBe(true);
         expect(result.mutations).toBe(0);
         expect(result.during).toBe(result.before);
         expect(result.after).not.toBe(result.before);
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.waitForFunction(() => [...document.querySelectorAll("[data-generation-scene]")]
+            .every(scene => scene.getAnimations({ subtree: true }).length === 0));
     } finally { await browser.close(); }
 }, 30_000);

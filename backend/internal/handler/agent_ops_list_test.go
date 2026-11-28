@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"testing"
 
 	"infinite-canvas/backend/internal/agentops"
@@ -50,14 +51,18 @@ func TestOpsListingKeepsOwnerAndExternalCatalogFull(t *testing.T) {
 	if !listingHas(externalListing, "task.wait") {
 		t.Fatalf("外部客户端应能看到等待任务操作: %v", externalListing)
 	}
+	if listingHas(ownerListing, "canvas.nodes.align") || listingHas(externalListing, "canvas.nodes.align") {
+		t.Fatal("专员排版能力不应出现在通用工具目录")
+	}
 
 	hostListing := getOps(t, env, map[string]string{"X-Beeftv-Agent-Token": assistantTestHostToken})
-	wantHost := make([]string, 0)
+	wantHost := []string{"canvas.nodes.align"}
 	for _, descriptor := range registry.List(operations.ManualCaller(false)) {
 		if len(descriptor.AssistantModes) > 0 {
 			wantHost = append(wantHost, descriptor.ID)
 		}
 	}
+	slices.Sort(wantHost)
 	if !reflect.DeepEqual(hostListing, wantHost) {
 		t.Fatalf("宿主回合外能力发现应为 %v，得到 %v", wantHost, hostListing)
 	}

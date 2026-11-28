@@ -15,7 +15,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const CurrentSchemaVersion int64 = 31
+const CurrentSchemaVersion int64 = 32
 
 type localSchemaMigration struct {
 	Version   int64 `gorm:"primaryKey;autoIncrement:false"`
@@ -205,6 +205,9 @@ func canonicalLocalMigrations() []localMigration {
 				model.TaskStageFetchingResult, model.TaskStageDeliveryPaused, model.TaskStageDeliveryTimedOut,
 				bindMarkerPattern,
 			).Error
+		}},
+		{version: 32, name: "assistant-node-handoff-scope", apply: func(tx *gorm.DB) error {
+			return ensureSQLiteColumn(tx, "assistant_turns", "handoff_node_id", "TEXT")
 		}},
 	}
 }
@@ -640,6 +643,15 @@ func requireReconciledSchema(db *gorm.DB) error {
 	if version >= 20 {
 		if err := requireAssistantProductionAuthorization(db); err != nil {
 			return err
+		}
+	}
+	if version >= 32 {
+		has, err := sqliteHasColumn(db, "assistant_turns", "handoff_node_id")
+		if err != nil {
+			return err
+		}
+		if !has {
+			return fmt.Errorf("本地助手业务回合表缺失列 handoff_node_id")
 		}
 	}
 	if version >= 21 {

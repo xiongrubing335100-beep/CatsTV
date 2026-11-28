@@ -26,19 +26,26 @@ func assistantOutputsLine(line []byte, svc assistantOutputsService, userID, canv
 	}
 	outputs := []app.AssistantOutput{}
 	delete(event, "proposalsInvalidated")
+	delete(event, "specialistWrites")
 	var pins []skills.Pin
+	projectionTurn := ""
 	if event["turnId"] == turnID {
+		projectionTurn = turnID
 		if verified, err := svc.AssistantTurnOutputs(userID, canvasID, turnID); err == nil {
 			outputs = verified
 		}
 		if state, err := svc.ReadAssistantTurnHistoryState(userID, canvasID, turnID); err == nil && state != nil {
 			event["proposalsInvalidated"] = state.ContinuationInvalidated
+			if len(state.SpecialistWrites) > 0 {
+				event["specialistWrites"] = state.SpecialistWrites
+			}
 			pins = state.SkillPins
 		}
 		if scriptProposals, err := operations.ListTurnSkillScriptProposals(svc.Database(), userID, canvasID, turnID); err == nil && len(scriptProposals) > 0 {
 			event["scriptProposals"] = scriptProposals
 		}
 	}
+	_ = overlaySpecialistProposals(event, svc, userID, canvasID, projectionTurn)
 	event["outputs"] = outputs
 	labelAssistantSkills(event, pins, installedSkillLabels(svc, userID))
 	raw, err := json.Marshal(event)

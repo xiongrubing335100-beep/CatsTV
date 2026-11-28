@@ -136,14 +136,16 @@ export async function prepareAssistantProposalSnapshot(
         !Number.isSafeInteger(expected.modelConfigRevision) || expected.modelConfigRevision < 0) {
         throw new AssistantProposalBlockedError("invalid_source");
     }
-    const checkRevisions = (state: SourceRevisions) => {
-        if (state.canvasId !== expected.canvasId || state.canvasRevision !== expected.canvasRevision) throw new AssistantProposalBlockedError("canvas_changed");
-        if (state.modelConfigRevision !== expected.modelConfigRevision) throw new AssistantProposalBlockedError("settings_changed");
-    };
     const snapshot = await readSettledCurrent(readCurrent, options);
-    if (snapshot.canvasId !== expected.canvasId || snapshot.canvasRevision !== expected.canvasRevision) throw new AssistantProposalBlockedError("canvas_changed");
+    // Sister tasks can save text or layout after a specialist placed its pending order. Go
+    // checks that order's frozen targets at approval; the editor still has to match the saved canvas.
+    const sourceRevisionMatches = proposal.specialist
+        ? snapshot.canvasRevision >= expected.canvasRevision
+        : snapshot.canvasRevision === expected.canvasRevision;
+    if (snapshot.canvasId !== expected.canvasId || !sourceRevisionMatches) throw new AssistantProposalBlockedError("canvas_changed");
     const persisted = await readPersisted();
-    checkRevisions(persisted);
+    if (persisted.canvasId !== expected.canvasId || persisted.canvasRevision !== snapshot.canvasRevision) throw new AssistantProposalBlockedError("canvas_changed");
+    if (persisted.modelConfigRevision !== expected.modelConfigRevision) throw new AssistantProposalBlockedError("settings_changed");
     // A catalog refresh can advance the backend revision without notifying this
     // editor. Accept it only with proof that the actual settings are unchanged.
     if (snapshot.modelConfigRevision > persisted.modelConfigRevision ||

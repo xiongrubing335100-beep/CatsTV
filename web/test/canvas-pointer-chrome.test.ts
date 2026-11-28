@@ -9,11 +9,18 @@ function node(id: string, type: CanvasNodeData["type"], metadata: CanvasNodeData
 
 test("drag end keeps the prompt panel on a generator and the media toolbar on a result", () => {
     expect(canvasNodeDragEndChrome(undefined)).toEqual({ dialogNodeId: null, toolbarNodeId: undefined });
-    expect(canvasNodeDragEndChrome(node("gen", CanvasNodeType.Image))).toEqual({ dialogNodeId: "gen" });
+    expect(canvasNodeDragEndChrome(node("gen", CanvasNodeType.Image, { prompt: "海面" }))).toEqual({ dialogNodeId: "gen" });
     expect(canvasNodeDragEndChrome(node("result", CanvasNodeType.Image, { content: "resource:1", nodeRole: "result" }))).toEqual({
         dialogNodeId: null,
         toolbarNodeId: "result",
     });
+});
+
+test("empty media waits for an explicit editing action and generated media uses the result toolbar", () => {
+    const empty = node("new-image", CanvasNodeType.Image);
+    const result = node("generated-video", CanvasNodeType.Video, { content: "resource:1", nodeRole: "result", resultOrigin: "generated", status: "success" });
+    expect(canvasNodeDragEndChrome(empty).dialogNodeId).toBeNull();
+    expect(canvasNodeDragEndChrome(result)).toEqual({ dialogNodeId: null, toolbarNodeId: result.id });
 });
 
 test("audio extraction does not close toolbar chrome", () => {

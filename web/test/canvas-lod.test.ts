@@ -39,5 +39,5 @@ test("hit test returns the topmost node and follows the live drag offset", () =>
 
 test("thumbnails keep their aspect ratio inside the card", () => {
     expect(canvasLodContainRect({ x: 0, y: 0, width: 400, height: 400 }, 1600, 900)).toEqual({ x: 0, y: 87.5, width: 400, height: 225 });
-    expect(canvasLodContainRect({ x: 0, y: 0, width: 400, height: 400 }, 1600, 900, true)).toEqual({ x: 0, y: 0, width: 400, height: 400 });
+    expect(canvasLodContainRect({ x: 0, y: 0, width: 750, height: 400 }, 900, 1600)).toEqual({ x: 262.5, y: 0, width: 225, height: 400 });
 });

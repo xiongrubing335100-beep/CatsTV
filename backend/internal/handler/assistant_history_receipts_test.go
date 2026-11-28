@@ -58,4 +58,13 @@ func TestAssistantHistoryRecoversCommittedChangeWithoutHostTurnEnd(t *testing.T)
 	if undo.Code != 200 {
 		t.Fatalf("recovered turn could not undo: %d %s", undo.Code, undo.Body.String())
 	}
+	otherTurn := "beef00112233"
+	env.beginTurn(t, otherTurn, assistantTurnInput(nil, nil))
+	runtime := decodeEnvelope(t, env.callWithHeaders(t, http.MethodGet,
+		"/assistant/runtime/turns/"+otherTurn+"?includeUndoneTurns=1", "",
+		map[string]string{"X-Beeftv-Agent-Token": assistantTestHostToken}))
+	ids, _ := runtime["undoneTurnIds"].([]any)
+	if len(ids) != 1 || ids[0] != turnID {
+		t.Fatalf("host did not receive the authoritative undo marker: %#v", runtime)
+	}
 }

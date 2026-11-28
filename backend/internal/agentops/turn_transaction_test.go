@@ -7,6 +7,7 @@ import (
 	"gorm.io/gorm"
 	"infinite-canvas/backend/internal/agentops"
 	"infinite-canvas/backend/internal/app"
+	"infinite-canvas/backend/internal/assistantturns"
 	"infinite-canvas/backend/internal/operations"
 )
 
@@ -66,5 +67,53 @@ func TestTurnAttributedStoreCannotBypassGuard(t *testing.T) {
 	})
 	if err == nil || called || countOpRecords(t, h, "unguarded") != 0 {
 		t.Fatalf("unguarded turn write: called=%v error=%v", called, err)
+	}
+}
+
+func TestConcurrentSpecialistWritesHaveOneCASWinnerAndOneUndoableReceipt(t *testing.T) {
+	h := newHarness(t)
+	const turn = "bb001788"
+	if _, err := h.service.BeginAssistantTurn(h.userID, h.canvasID, turn, app.AssistantTurnInput{}); err != nil {
+		t.Fatal(err)
+	}
+	type outcome struct {
+		id     string
+		result agentops.Result
+		err    error
+	}
+	done := make(chan outcome, 2)
+	start := make(chan struct{})
+	for i, taskID := range []string{"first-layout", "second-layout"} {
+		caller := agentops.AssistantCaller(&agentops.AssistantScope{PermissionMode: "canvas", CanvasID: h.canvasID}, false)
+		caller.Specialist = &assistantturns.SpecialistActor{TaskID: taskID, Role: "layout", Revision: 1, DependencyVersions: map[string]int{}}
+		params := mustRaw(t, map[string]any{"canvasId": h.canvasID, "nodeId": "n1", "position": map[string]int{"x": 11 + i, "y": 9}, "expectedRevision": h.revision})
+		req := agentops.Request{Op: "canvas.node.move", OpID: taskID, TurnID: turn, UserID: h.userID, Caller: caller, Params: params}
+		go func() { <-start; result, err := h.registry.Execute(req); done <- outcome{taskID, result, err} }()
+	}
+	close(start)
+	var winner string
+	var conflict int
+	for range 2 {
+		r := <-done
+		if r.err == nil {
+			if r.result.Replayed {
+				t.Fatal("unexpected replay")
+			}
+			winner = r.id
+		} else if operations.AsError(r.err).Reason == "stale_revision" {
+			conflict++
+		} else {
+			t.Fatal(r.err)
+		}
+	}
+	if winner == "" || conflict != 1 {
+		t.Fatalf("winner %q, conflicts %d", winner, conflict)
+	}
+	if err := h.service.FinalizeAssistantTurn(turn); err != nil {
+		t.Fatal(err)
+	}
+	state, err := h.service.AssistantTurns().History(h.userID, h.canvasID, turn)
+	if err != nil || len(state.SpecialistWrites) != 1 || state.SpecialistWrites[0].OpID != winner || state.SpecialistWrites[0].Actor.TaskID != winner {
+		t.Fatalf("receipt %v %v", state, err)
 	}
 }

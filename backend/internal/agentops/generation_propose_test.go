@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"infinite-canvas/backend/internal/agentops"
+	"infinite-canvas/backend/internal/app"
+	"infinite-canvas/backend/internal/assistantturns"
 	"infinite-canvas/backend/internal/operations"
 	"infinite-canvas/backend/internal/workspace"
 )
@@ -369,4 +371,92 @@ func TestGenerationProposeRejectsKindMismatch(t *testing.T) {
 	if reason := agentops.AsError(err).Reason; reason != "generation_model_kind_mismatch" {
 		t.Fatalf("reason 应为 generation_model_kind_mismatch，得到 %q", reason)
 	}
+}
+
+func TestSpecialistProposalsPersistActorAndReplayOnlyInOriginatingTurn(t *testing.T) {
+	h := newHarness(t)
+	writeGenerationModels(t, h.dataDir)
+	const turn = "abc123"
+	if _, err := h.service.BeginAssistantTurn(h.userID, h.canvasID, turn, app.AssistantTurnInput{}); err != nil {
+		t.Fatal(err)
+	}
+	caller := agentops.AssistantCaller(&agentops.AssistantScope{CanvasID: h.canvasID, PermissionMode: "canvas"}, false)
+	caller.Specialist = &assistantturns.SpecialistActor{TaskID: "visual1", Role: "visual", Revision: 2, DependencyVersions: map[string]int{"plan": 1}}
+	// n2 depends on the future output of n1. Only n1 is ready for this batch.
+	req := agentops.Request{UserID: h.userID, Caller: caller, Op: "canvas.generation.propose", OpID: "proposal-for-visual", TurnID: turn, Params: mustRaw(t, map[string]any{"canvasId": h.canvasID, "kind": "image", "nodeIds": []string{"n1"}, "productionNodeIds": []string{"n1", "n2"}})}
+	first, err := h.registry.Execute(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay, err := h.registry.Execute(req)
+	if err != nil || !replay.Replayed || mustJSON(t, first.Result) != mustJSON(t, replay.Result) {
+		t.Fatalf("proposal retry: %v %v", replay, err)
+	}
+	orders, err := h.service.ListGenerationOrders(h.userID, h.canvasID)
+	if err != nil || len(orders) != 1 {
+		t.Fatalf("order count: %d %v", len(orders), err)
+	}
+	order := orders[0]
+	if len(order.Targets) != 2 || len(order.Targets[1].ReferenceNodeIDs) != 1 || order.Targets[1].ReferenceNodeIDs[0] != "n1" {
+		t.Fatalf("future dependency missing: %+v", order.Targets)
+	}
+	if order.Actor == nil || order.Actor.TaskID != "visual1" || order.Actor.DependencyVersions["plan"] != 1 || order.Status != operations.GenerationOrderPending || order.ApprovalMode != operations.ApprovalModeAsk || len(order.TaskIDs) != 0 {
+		t.Fatalf("pending order: %+v", order)
+	}
+	for _, competing := range []bool{true, false} {
+		second := req
+		if competing {
+			second.OpID = "another-proposal"
+			copy := *caller.Specialist
+			copy.TaskID = "audio"
+			copy.Role = "sound"
+			second.Caller.Specialist = &copy
+		} else {
+			second.OpID = ""
+			second.Caller.Specialist = nil
+		}
+		if _, err := h.registry.Execute(second); err == nil || operations.AsError(err).Reason != "proposal_already_pending" {
+			t.Errorf("replaced first pending order (specialist=%v): %v", competing, err)
+		}
+	}
+	after, err := h.service.ListGenerationOrders(h.userID, h.canvasID)
+	if err != nil || len(after) != 1 || after[0].ProposalID != order.ProposalID {
+		t.Fatalf("previous pending order changed: %v %v", after, err)
+	}
+	// A registered client can have its own generation authority, but cannot use the specialist's pending order to self-approve.
+	external := operations.ExternalCaller(false)
+	external.ApprovalMode = operations.ApprovalModeAuto
+	externalReq := agentops.Request{Caller: external, UserID: h.userID, OpID: "other-client-submit", Op: "canvas.generation.submit", Params: mustRaw(t, map[string]any{"canvasId": h.canvasID, "proposalId": order.ProposalID, "nodeIds": []string{"n1"}, "kind": "image"})}
+	if _, err = h.registry.Execute(externalReq); err == nil || operations.AsError(err).Reason != "generation_approval_required" {
+		t.Fatalf("specialist order approval boundary: %v", err)
+	}
+	req.OpID = ""
+	if _, err = h.registry.Execute(req); err == nil {
+		t.Fatal("missing proposal receipt key accepted")
+	}
+	req.OpID = first.OpID
+	if err = h.service.FinalizeAssistantTurn(turn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.registry.Execute(req); err == nil {
+		t.Fatal("closed turn replayed a proposal")
+	}
+	req.TurnID = "afe123"
+	if _, err = h.service.BeginAssistantTurn(h.userID, h.canvasID, req.TurnID, app.AssistantTurnInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.registry.Execute(req); err == nil {
+		t.Fatal("other turn recovered another specialist proposal")
+	}
+	ordinary := req
+	ordinary.OpID = ""
+	ordinary.Caller.Specialist = nil
+	if _, err := h.registry.Execute(ordinary); err != nil {
+		t.Fatal(err)
+	}
+	req.OpID = "competing-with-ordinary"
+	if _, err := h.registry.Execute(req); err == nil || operations.AsError(err).Reason != "proposal_already_pending" {
+		t.Fatalf("specialist replaced an ordinary pending plan: %v", err)
+	}
+
 }

@@ -11,6 +11,7 @@ type AssistantTurn struct {
 
 	DurableNativeSources string    `json:"-" gorm:"type:text"`
 	DurableSessionID     string    `json:"-" gorm:"size:80"`
+	HandoffNodeID        string    `json:"-" gorm:"type:text"`
 	TurnID               string    `json:"turnId" gorm:"primaryKey;size:64"`
 	UserID               string    `json:"userId" gorm:"size:36;not null;index:idx_assistant_turns_user_canvas,priority:1"`
 	CanvasID             string    `json:"canvasId" gorm:"size:80;not null;index:idx_assistant_turns_user_canvas,priority:2"`

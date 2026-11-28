@@ -1,0 +1,36 @@
+.canvas-node-media-starter {
+    display: flex;
+    max-width: 100%;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-1);
+    padding: var(--space-2);
+}
+
+.canvas-node-media-starter[data-text-starter] { flex: 1; justify-content: center; }
+.canvas-node-media-starter[data-text-starter] > .pointer-events-none { flex: 1; min-height: 0; }
+
+.canvas-node-media-starter > svg {
+    width: 27px;
+    height: 27px;
+    margin-block-end: var(--space-1);
+}
+
+.canvas-node-media-starter > button {
+    display: flex;
+    min-height: 30px;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 0 var(--space-2);
+    border: 1px solid transparent;
+    border-radius: var(--r-sm);
+    color: var(--foreground);
+    font-size: var(--fs-body);
+}
+
+.canvas-node-media-starter > button:is(:hover, :focus-visible) {
+    border-color: var(--border);
+    background: var(--surface-hover);
+}
+
+.canvas-node-media-starter > button:focus-visible { outline: 2px solid var(--ring); }

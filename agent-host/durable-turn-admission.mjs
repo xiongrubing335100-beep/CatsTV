@@ -6,6 +6,7 @@ import { skillsToLoad } from './skill-resource.mjs';
 import { publicPlan } from './plan.mjs';
 import { prependStudioChanges, supplementContent } from './durable-extensions.mjs';
 import { goalRevisionSource, validGoalRevision } from './goal-team-tool.mjs';
+import { bindGoalNode, goalNodeDirection, isTextGoalNode } from './goal-node-scope.mjs';
 import { isTerminalSubmissionStatus, rollbackSupplementsInDoc } from './durable-detached-reconciler.mjs';
 import {
   hasLiveLocalOwner,
@@ -125,14 +126,32 @@ export function createDurableTurnAdmission({
     }
     return lock(entry.canvasId, async () => {
       if (input.continuationId && sessions.get(entry.canvasId) !== entry) throw fail('session_not_current');
-      const existing = await state(entry);
       if (!requestId || !input.turnId || !input.content) throw fail('invalid_request');
+      const existing = await state(entry, input.agentMode === 'super' && input.goalRevision !== undefined ? { goalTurnId: input.turnId } : undefined);
       if (fromRecovery && (!existing.active || existing.active.requestId !== requestId)) {
         return null;
+      }
+      // Only the Go background submitter supplies a continuation receipt and its source turn.
+      // Restore the mode from the same session's authoritative history.
+      if (Object.hasOwn(input, 'goalSourceTurnId')) {
+        input = { ...input };
+        delete input.goalSourceTurnId;
+      }
+      if (input.continuationId) {
+        const source = existing.turns.find(turn => turn.turnId === input.sourceTurnId);
+        input = { ...input };
+        delete input.goalRevision;
+        delete input.agentMode;
+        if (source?.agentMode === 'super') {
+          input.agentMode = 'super';
+          input.goalSourceTurnId = source.goalTeam?.tasks?.length
+            ? source.turnId : source.goalSourceTurnId || source.goalRevision?.sourceTurnId || source.turnId;
+        }
       }
       const finished = existing.turns.find((turn) => turn.requestId === requestId);
       if (finished) {
         if (JSON.stringify(finished.goalRevision || null) !== JSON.stringify(input.goalRevision || null)) throw fail('submission_request_conflict');
+        if (finished.nodeHandoff !== input.nodeHandoff || (input.nodeHandoff && finished.selectedNodeIds?.[0] !== input.selectedNodeIds?.[0])) throw fail('submission_request_conflict');
         if ((finished.agentMode === 'super') !== (input.agentMode === 'super')) throw fail('submission_request_conflict');
         if (JSON.stringify(skillsToLoad(finished.skills || [])) !== JSON.stringify(skillsToLoad(input.skills || []))) throw fail('submission_request_conflict');
         if (finished.turnId !== input.turnId) await completeTurn({ canvasId: entry.canvasId, turnId: input.turnId, sessionId: entry.sessionId, record: finished });
@@ -141,14 +160,14 @@ export function createDurableTurnAdmission({
       if (existing.active && existing.active.requestId !== requestId) {
         throw fail('session_busy');
       }
-      if (input.goalRevision !== undefined && (input.agentMode !== 'super' || !validGoalRevision(input.goalRevision, existing.turns))) throw fail('invalid_goal_revision');
+      if (input.goalRevision !== undefined && (input.agentMode !== 'super' || !validGoalRevision(input.goalRevision, existing.turns, entry.goalTeamLimits))) throw fail('invalid_goal_revision');
       if (!fromRecovery) entry.submittingRequest = requestId;
       try {
         if (stopIntended(entry, existing, requestId)) {
           return existing.active ? stoppedRequest(entry, existing.active)
             : stopBeforeSubmit(entry, { ...input, requestId, createdAt: new Date().toISOString() });
         }
-        if (existing.active && (existing.active.turnId !== input.turnId || existing.active.agentMode !== input.agentMode ||
+        if (existing.active && (existing.active.turnId !== input.turnId || existing.active.agentMode !== input.agentMode || existing.active.nodeHandoff !== input.nodeHandoff ||
           JSON.stringify(existing.active.goalRevision || null) !== JSON.stringify(input.goalRevision || null) || JSON.stringify(existing.active.content) !== JSON.stringify(input.content) ||
           JSON.stringify(skillsToLoad(existing.active.skills || [])) !== JSON.stringify(skillsToLoad(input.skills || [])))) throw fail('submission_request_conflict');
         let auth;
@@ -157,12 +176,17 @@ export function createDurableTurnAdmission({
           if (input.continuationId && continuationRevoked(error)) return stoppedRequest(entry, existing.active || { ...input, requestId });
           throw error;
         }
-        const modelRef = await turnModel(entry, existing.active, input);
+        const scoped = input.goalRevision?.scope === 'task' ? goalRevisionSource(existing.turns, input.goalRevision.sourceTurnId) : undefined;
+        const nodeScope = bindGoalNode(input, scoped?.goalTeam.tasks.find(task => task.id === input.goalRevision.taskIds[0]));
+        const modelRef = await turnModel(entry, existing.active, input, nodeScope);
         const admittedInput = { ...input, modelRef, permissionMode: auth?.permissionMode || 'canvas' };
+        if (nodeScope) admittedInput.goalNodeScope = nodeScope;
+        else delete admittedInput.goalNodeScope;
         // These fields are produced exclusively by the running host.
         delete admittedInput.goalTeam;
-        delete admittedInput.goalReminderSent;
         delete admittedInput.goalReviewRound;
+        delete admittedInput.goalDeliveryRecoveryRound;
+        delete admittedInput.goalScriptSaves;
         delete admittedInput.goalDispatches;
         delete admittedInput.goalInterrupted;
         if (stopIntended(entry, await state(entry), requestId)) {
@@ -199,13 +223,37 @@ export function createDurableTurnAdmission({
           entry.turnProjectionTurnId = null;
           entry.turnProjectionReady = null;
           const expansion = await expandSelectedSkills(entry, existing, admittedInput.skills, admittedInput.content, admittedInput.turnId);
-          const studioDiff = await refreshStudioDigest(entry, admittedInput.turnId, { selectedNodeIds: admittedInput.selectedNodeIds || [], computeDiff: true });
+          const scope = admittedInput.goalNodeScope;
+          const textHandoff = isTextGoalNode(scope) ? {
+            nodeId: scope.nodeId,
+            explicitIds: Array.from((admittedInput.userText || '').matchAll(/@\[node:([^\]\n]+)\]/g), match => match[1]),
+          } : undefined;
+          delete entry.turn.textHandoffContext;
+          delete entry.turn.textHandoffReferences;
+          const studioDiff = await refreshStudioDigest(entry, admittedInput.turnId,
+            { selectedNodeIds: admittedInput.selectedNodeIds || [], textHandoff, computeDiff: true });
+          const textHandoffContext = entry.turn.textHandoffContext;
           let submittedContent = prependStudioChanges(expansion.content, studioDiff);
-          if (admittedInput.goalRevision) {
+          if (scope) {
+            const direction = [goalNodeDirection(scope, Boolean(admittedInput.nodeHandoff)), textHandoffContext].filter(Boolean).join('\n\n');
+            submittedContent = typeof submittedContent === 'string' ? `${direction}\n\n${submittedContent}` : [{ type: 'text', text: direction }, ...submittedContent];
+          } else if (admittedInput.goalRevision) {
             const source = goalRevisionSource(existing.turns, admittedInput.goalRevision.sourceTurnId);
             const brief = JSON.stringify({ goal: source.goalTeam.goal, sourceTurnId: source.turnId, reviseTaskIds: admittedInput.goalRevision.taskIds,
-              tasks: source.goalTeam.tasks.map(({ id, title, role, instruction, dependsOn }) => ({ id, title, role, instruction, dependsOn })) });
-            const direction = `用户选择了历史任务返工。针对本次修改要求调用 goal_team_run，用 reviseTaskIds 指定选中任务；下游会自动重审。已有分工：\n${brief}`;
+              tasks: source.goalTeam.tasks.map(({ id, title, role, instruction, dependsOn, deliveryRef, acceptance }) =>
+                ({ id, title, role, instruction, dependsOn, deliveryRef, acceptance })) });
+            const instruction = admittedInput.goalRevision.editedNode
+              ? '用户已保存手工稿。调用 goal_team_run 独立复检该节点的现稿。通过后更新受影响的下游交付；退回时留下意见，等待用户修改。'
+              : admittedInput.goalRevision.scope === 'task'
+                ? '这条消息来自专员的独立任务会话。需要修改时调用 goal_team_run，只指定这项任务；受影响的下游由调度器处理。需要澄清时直接回复用户。'
+                : '用户选择了历史任务返工。针对本次修改要求调用 goal_team_run，用 reviseTaskIds 指定选中任务；下游会自动重审。';
+            const direction = `${instruction}已有分工：\n${brief}`;
+            submittedContent = typeof submittedContent === 'string' ? `${direction}\n\n${submittedContent}` : [{ type: 'text', text: direction }, ...submittedContent];
+          } else if (admittedInput.goalSourceTurnId) {
+            const source = goalRevisionSource(existing.turns, admittedInput.goalSourceTurnId);
+            const direction = source?.goalTeam.mediaSourceTurnId
+              ? '本轮是媒体生产续跑。先调用 goal_media_sync 核对原生成单的回填和验收。返回 pendingAfterMedia 时调用 goal_team_run 继续等待媒体的非媒体任务。输入全部通过后才能剪辑本地成片，交付后再次同步。'
+              : '本轮是生成完成后的自动续跑，请继续原协作目标。调用 goal_team_run 可以读取原目标的已验收交付，也可以继续派发缺少的任务。';
             submittedContent = typeof submittedContent === 'string' ? `${direction}\n\n${submittedContent}` : [{ type: 'text', text: direction }, ...submittedContent];
           }
           await update(entry, (doc) => {
@@ -219,8 +267,10 @@ export function createDurableTurnAdmission({
               supplements: [],
               intentEpoch: 0,
               modelEpoch: 0,
+              ...(textHandoffContext ? { textHandoffContext } : {}),
+              ...(entry.turn.textHandoffReferences ? { textHandoffReferences: entry.turn.textHandoffReferences } : {}),
               ...(publicPlan(doc.plan) ? { plan: publicPlan(doc.plan) } : {}),
-              ...((expansion.records.length || studioDiff || admittedInput.goalRevision) ? { submittedContent } : {}),
+              ...((expansion.records.length || studioDiff || admittedInput.goalRevision || admittedInput.goalSourceTurnId || admittedInput.goalNodeScope) ? { submittedContent } : {}),
             };
             if (expansion.records.length) doc.loadedSkills = [...(doc.loadedSkills || []), ...expansion.records];
           });
@@ -358,7 +408,7 @@ export function createDurableTurnAdmission({
         }
       });
       entry.turn.supplements = (await state(entry)).active?.supplements || [];
-      hydrate(entry, (await state(entry)).active);
+      hydrate(entry, (await state(entry)).active, { restoreEffects: false });
       try {
         if (entry.generation.aborted || entry.pendingCompleteRetry) throw fail('session_not_running');
         return await submitSteer(expansion.content);
@@ -370,7 +420,7 @@ export function createDurableTurnAdmission({
           entry.generation.intentEpoch = prevIntentEpoch;
           const reverted = (await state(entry).catch(() => null))?.active;
           entry.turn.supplements = reverted?.supplements || [];
-          if (reverted) hydrate(entry, reverted);
+          if (reverted) hydrate(entry, reverted, { restoreEffects: false });
         }
         throw error;
       }

@@ -29,6 +29,7 @@ func (s *Store) Available() bool { return s != nil && s.db != nil }
 // RunRequest 是一次幂等执行的全部输入。
 // TurnID 为空表示这次写入不属于助手回合（CLI/MCP/owner 直连/手工 UI）。
 type RunRequest struct {
+	CurrentTurnOnly      bool
 	UserID               string
 	OpID                 string
 	Op                   string
@@ -109,6 +110,29 @@ func (s *Store) Run(ctx context.Context, req RunRequest, fn func(tx *gorm.DB) ([
 	}
 	db := s.db.WithContext(ctx)
 	if strings.TrimSpace(req.OpID) == "" {
+		turnProposal := req.Op == "canvas.generation.propose" && req.TurnID != ""
+		if req.CurrentTurnOnly || turnProposal {
+			var outcome RunOutcome
+			err := db.Transaction(func(tx *gorm.DB) error {
+				if req.CurrentTurnOnly {
+					if err := verifySpecialistTurn(tx, req); err != nil {
+						return err
+					}
+				}
+				if turnProposal {
+					if req.TurnGuard == nil {
+						return PreconditionFailed("turn_guard_unavailable", "助手轮次校验不可用", nil)
+					}
+					if err := req.TurnGuard.VerifyOpenAssistantTurnInTx(tx, req.UserID, req.TurnID, req.CanvasID); err != nil {
+						return err
+					}
+				}
+				var err error
+				outcome.Result, err = fn(tx)
+				return err
+			})
+			return outcome, err
+		}
 		out, err := fn(db)
 		return RunOutcome{Result: out}, err
 	}
@@ -124,6 +148,11 @@ func (s *Store) Run(ctx context.Context, req RunRequest, fn func(tx *gorm.DB) ([
 		createRes := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&record)
 		if createRes.Error != nil && !isDuplicateKey(createRes.Error) {
 			return AsError(createRes.Error)
+		}
+		if req.CurrentTurnOnly {
+			if err := verifySpecialistTurn(tx, req); err != nil {
+				return err
+			}
 		}
 		if createRes.Error != nil || createRes.RowsAffected == 0 {
 			var existing model.AgentOpRecord
@@ -305,6 +334,18 @@ func (s *Store) runOutOfTx(db *gorm.DB, req RunRequest, fn func(tx *gorm.DB) ([]
 	}
 	finalized = true
 	return RunOutcome{Result: out}, nil
+}
+
+// Reads and receipt replays also check the current turn in their own transaction.
+func verifySpecialistTurn(tx *gorm.DB, req RunRequest) error {
+	var count int64
+	if err := tx.Model(&model.AssistantTurn{}).Where("turn_id = ? AND user_id = ? AND canvas_id = ? AND state = ? AND undone = ?", req.TurnID, req.UserID, req.CanvasID, "open", false).Count(&count).Error; err != nil {
+		return err
+	}
+	if count != 1 {
+		return PermissionDenied("scope_denied", "专员的当前画布或轮次已失效")
+	}
+	return nil
 }
 
 // RunDomain 把当前事务绑成 Domain 再执行：业务端口拿不到 *gorm.DB。

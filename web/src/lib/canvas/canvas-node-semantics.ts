@@ -120,6 +120,16 @@ export function canOpenCanvasNodePromptPanel(node: CanvasNodeData | null | undef
     return node.type === CanvasNodeType.Config || node.type === CanvasNodeType.Text || node.type === CanvasNodeType.Skill;
 }
 
+export function canShowCanvasMediaStarter(node: CanvasNodeData): boolean {
+    const status = node.metadata?.status;
+    return isCanvasMediaNode(node)
+        && (!status || status === "idle")
+        && !node.metadata?.workflowKind
+        && !node.metadata?.prompt?.trim()
+        && !hasMediaResource(node)
+        && canOpenCanvasNodePromptPanel(node);
+}
+
 /** Adds durable semantics to legacy media nodes without mutating the loaded snapshot. */
 export function normalizeCanvasMediaNodeSemantics(node: CanvasNodeData): CanvasNodeData {
     const hadStaleUploadOrigin = Boolean(

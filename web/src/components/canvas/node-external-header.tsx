@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ChangeEvent, type CSSProperties, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
-import { BookOpenCheck, Clapperboard, ClipboardCheck, FileText, GripVertical, Image as ImageIcon, Lock, Move3d, Music2, Pencil, Settings2, Video } from "lucide-react";
+import { BookOpenCheck, CircleAlert, CircleCheck, CircleHelp, CirclePause, Clapperboard, ClipboardCheck, FileText, GripVertical, Image as ImageIcon, LoaderCircle, Lock, Move3d, Music2, Pencil, Settings2, Video } from "lucide-react";
 
 import { CANVAS_VIEWPORT_PREVIEW_EVENT } from "@/lib/canvas/canvas-live-viewport";
 import type { canvasThemes } from "@/lib/canvas-theme";
@@ -7,6 +7,14 @@ import { CanvasNodeType, type CanvasNodeData, type CanvasNodeTypeId } from "@/ty
 import { useCanvasNodeActions } from "./canvas-node-action-context";
 
 type CanvasTheme = (typeof canvasThemes)[keyof typeof canvasThemes];
+
+const GOAL_PROGRESS = {
+    running: { label: "进行中", Icon: LoaderCircle },
+    blocked: { label: "已阻塞", Icon: CirclePause },
+    unchecked: { label: "未核实", Icon: CircleHelp },
+    "review-passed": { label: "质检通过", Icon: CircleCheck },
+    "review-failed": { label: "质检未通过", Icon: CircleAlert },
+};
 
 export function NodeExternalHeader({ node, scale, dimensionLabel, active, editable, editing, draft, theme, onDragStart, onDraftChange, onEdit, onCommit, onCancel }: {
     node: CanvasNodeData;
@@ -27,7 +35,9 @@ export function NodeExternalHeader({ node, scale, dimensionLabel, active, editab
     const titleInputRef = useRef<HTMLInputElement>(null);
     const canceledRef = useRef(false);
     const isImage = node.type === CanvasNodeType.Image;
-    const { canOpenDeliveryReview, openDeliveryReview } = useCanvasNodeActions();
+    const { canOpenDeliveryReview, openDeliveryReview, getGoalProgress, openGoalProgress } = useCanvasNodeActions();
+    const progress = !editing ? getGoalProgress?.(node.id) : undefined;
+    const badge = progress ? GOAL_PROGRESS[progress.state] : undefined;
     useEffect(() => {
         if (!editing) return;
         canceledRef.current = false;
@@ -200,10 +210,17 @@ export function NodeExternalHeader({ node, scale, dimensionLabel, active, editab
                     <span className="canvas-node-title-text min-w-0 flex-1 truncate text-xs font-medium" title={isImage ? undefined : node.title} style={{ opacity: active ? 1 : 0.78 }}>{node.title}</span>
                 )}
             </div>
+            {badge && openGoalProgress ? <button type="button" className="canvas-goal-progress-badge"
+                data-goal-progress={progress?.state} data-canvas-no-zoom aria-label={`${badge.label}，查看任务讨论`}
+                onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}
+                onClick={event => { event.stopPropagation(); openGoalProgress(node.id); }}>
+                <badge.Icon size={13} aria-hidden="true" />{badge.label}
+            </button> : null}
             {!editing && openDeliveryReview && canOpenDeliveryReview?.(node) ? <button type="button" className="canvas-delivery-review-link shrink-0 whitespace-nowrap"
-                aria-haspopup="dialog" data-canvas-no-zoom onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}
+                aria-haspopup="dialog" aria-label={badge ? "查看质检" : undefined} title={badge ? "查看质检" : undefined}
+                data-canvas-no-zoom onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}
                 onClick={event => { event.stopPropagation(); openDeliveryReview(node.id, event.currentTarget); }}>
-                <ClipboardCheck size={13} aria-hidden="true" />查看质检
+                <ClipboardCheck size={13} aria-hidden="true" />{badge ? null : "查看质检"}
             </button> : null}
             {dimensionLabel ? <span className="ml-auto shrink-0 whitespace-nowrap text-[var(--fs-micro)] font-medium leading-none tabular-nums" style={{ color: theme.node.muted }}>{dimensionLabel}</span> : null}
         </div>

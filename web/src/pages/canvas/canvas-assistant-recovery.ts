@@ -2,6 +2,7 @@ import type { GoalRevision, GoalTeam } from "@/services/api/assistant-goal-team"
 import {
     agentAssistantFailureText,
     type AgentTurnEnd,
+    type AgentChatRequest,
     assistantPermissionMode,
     type AgentChatReference,
     type AgentHostStatus,
@@ -30,14 +31,16 @@ export type AssistantTurnStatus = {
     undoing?: boolean;
     undone?: boolean;
     undoFailure?: AssistantUndoFailure;
+    specialistUndo?: { taskId: string; revision: number; pending?: boolean; error?: string };
 };
 
 export type CanvasRun = {
     sessionId: string | null;
+    viewingArchivedSession?: boolean;
     /** 当前这次发送的标识：停止只指向它。 */
     requestId: string | null;
     sessions: AssistantSessionSummary[];
-    turns: AssistantTurn[];
+    turns: AssistantHistory["turns"];
     plan: AssistantPlan | null;
     historyLoaded: boolean;
     historyInFlight: number;
@@ -48,11 +51,13 @@ export type CanvasRun = {
     pausedTurnReason: string | null;
     pausedStatusKey: string | null;
     sessionBusy: boolean;
+    undoBusy: boolean;
     dispatched: boolean;
     backgroundActive: boolean;
     recovery: PendingAssistantRecovery | null;
     pendingUserText: string | null;
     pendingAgentMode?: "super";
+    pendingGoalRevision?: AssistantTurn["goalRevision"];
     goalTeam?: GoalTeam;
     pendingContinuationId: string | null;
     pendingSelectedNodeIds: string[];
@@ -70,7 +75,7 @@ export type CanvasRun = {
     supplements: { text: string; status: "sending" | "accepted" | "unconfirmed"; attachments?: AssistantAttachment[]; skills?: AssistantSkillSelection[] }[];
     controller: AbortController | null;
     error: string | null;
-    lastSent: { agentMode?: "super"; goalRevision?: GoalRevision; text: string; selectedNodeIds: string[]; references: AgentChatReference[]; attachments?: AssistantAttachment[]; skills?: AssistantSkillSelection[]; permissionMode: AssistantPermissionMode } | null;
+    lastSent: { text: string; selectedNodeIds: string[]; references: AgentChatReference[] } & Pick<AgentChatRequest, "agentMode" | "goalRevision" | "nodeHandoff" | "attachments" | "skills" | "permissionMode"> | null;
     turnStatus: Record<string, AssistantTurnStatus>;
 };
 
@@ -103,6 +108,7 @@ export const createCanvasRun = (): CanvasRun => ({
     pausedTurnReason: null,
     pausedStatusKey: null,
     sessionBusy: false,
+    undoBusy: false,
     dispatched: false,
     backgroundActive: false,
     recovery: null,
@@ -140,7 +146,7 @@ export function isAssistantProviderUnreadyReason(reason: string | undefined): bo
 }
 
 export function shouldAutoLoadHistory(run: CanvasRun, currentStatus: AgentHostStatus | null): boolean {
-    if (run.streaming || run.sessionBusy) return false;
+    if (run.streaming || run.sessionBusy || run.undoBusy) return false;
     const hostCanServeHistory = Boolean(currentStatus?.available) || isAssistantProviderUnreadyReason(currentStatus?.reason);
     if (!run.historyLoaded) {
         return !run.historyError || hostCanServeHistory;
@@ -156,6 +162,7 @@ export function applyHistoryActiveTurn(run: CanvasRun, history: AssistantHistory
     run.dispatched = true;
     run.pendingUserText = active.userText;
     run.pendingAgentMode = active.agentMode;
+    run.pendingGoalRevision = active.goalRevision;
     if (!run.controller) run.goalTeam = active.goalTeam;
     run.pendingContinuationId = active.continuationId ?? null;
     run.pendingSelectedNodeIds = active.selectedNodeIds || [];
@@ -174,6 +181,7 @@ export function clearRunPendingDraft(run: CanvasRun) {
     run.pendingUserText = null;
     run.goalTeam = undefined;
     run.pendingAgentMode = undefined;
+    run.pendingGoalRevision = undefined;
     run.pendingContinuationId = null;
     run.pendingSelectedNodeIds = [];
     run.pendingAttachments = [];
@@ -213,8 +221,10 @@ export function settledAssistantTurn(end: AgentTurnEnd, turnId: string, run: Can
     return {
         turnId,
         agentMode: end.agentMode ?? run.pendingAgentMode,
+        nodeHandoff: end.nodeHandoff ?? run.lastSent?.nodeHandoff,
         goalTeam: end.goalTeam,
-        goalRevision: end.goalRevision,
+        goalRevision: end.goalRevision ?? run.pendingGoalRevision,
+        specialistWrites: end.specialistWrites,
         continuationId: end.continuationId,
         permissionMode: assistantPermissionMode(end.permissionMode),
         userText: message,

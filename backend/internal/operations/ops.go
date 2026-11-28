@@ -88,7 +88,7 @@ func RegisterDefaultOps(r *Registry) {
 		Handler: opCanvasDocumentPatch})
 	// 付费生成只提议不执行：这里校验目标并给出用户要确认的模型，真正的生成由界面在用户确认后发起。
 	r.Register(Op{AssistantProposal: true, AssistantCanvas: true, ID: "canvas.generation.propose", Summary: "按节点已保存参数冻结生成单与报价。核对返回的 targets.parameters 和 estimate 后再提交，参数或报价不一致时停止", ReadOnly: true, Scope: ScopeCanvas,
-		Params:  json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"nodeIds":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":8},"kind":{"type":"string","enum":["image","video","audio"]},"productionNodeIds":{"type":"array","items":{"type":"string"},"maxItems":24,"description":"本批生成的节点（每批≤24，超出分批提案）；nodeIds 只列已就绪首批"},"note":{"type":"string"}},"required":["canvasId","nodeIds","kind"]}`),
+		Params:  json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"nodeIds":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":8},"kind":{"type":"string","enum":["image","video","audio"]},"productionNodeIds":{"type":"array","items":{"type":"string"},"maxItems":24,"description":"本批生成的节点（每批≤24，超出分批提案）；nodeIds 只列已就绪首批"},"note":{"type":"string"},"expectedRevision":{"type":"integer","minimum":1}},"required":["canvasId","nodeIds","kind"]}`),
 		Handler: opCanvasGenerationPropose})
 	r.Register(Op{ReplaySafe: true, AssistantCanvas: true, ID: "canvas.task.bind", Summary: "把已交付任务产物绑定到节点", Scope: ScopeCanvas,
 		Params:  json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"taskId":{"type":"string"},"nodeId":{"type":"string"},"outputIndex":{"type":"integer"}},"required":["canvasId","taskId","nodeId"]}`),
@@ -100,11 +100,13 @@ func RegisterDefaultOps(r *Registry) {
 
 func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error) {
 	var args struct {
-		CanvasID          string   `json:"canvasId"`
-		NodeIDs           []string `json:"nodeIds"`
-		Kind              string   `json:"kind"`
-		Note              string   `json:"note"`
-		ProductionNodeIDs []string `json:"productionNodeIds"`
+		CanvasID          string                     `json:"canvasId"`
+		NodeIDs           []string                   `json:"nodeIds"`
+		Kind              string                     `json:"kind"`
+		Note              string                     `json:"note"`
+		ExpectedRevision  *int64                     `json:"expectedRevision"`
+		ProductionNodeIDs []string                   `json:"productionNodeIds"`
+		MediaChecks       map[string]MediaAcceptance `json:"mediaChecks"`
 	}
 	if err := decodeParams(params, &args); err != nil {
 		return nil, err
@@ -118,6 +120,9 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 	if len(args.NodeIDs) == 0 || len(args.NodeIDs) > 8 {
 		return nil, InvalidArg("invalid_batch", "nodeIds 必须是 1..8 项的数组")
 	}
+	if len(args.MediaChecks) > 24 || (len(args.MediaChecks) > 0 && ctx.Caller.Specialist == nil) {
+		return nil, InvalidArg("invalid_media_checks", "媒体验收规则仅适用于专员生成单，最多 24 项")
+	}
 	raw, err := ctx.Domain.UserCanvasProject(ctx.UserID, args.CanvasID)
 	if err != nil {
 		return nil, mapDomainError(err)
@@ -126,14 +131,10 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, AsError(err)
 	}
-	owned := map[string]map[string]any{}
-	for _, rawNode := range canvasNodes(doc) {
-		if node, ok := rawNode.(map[string]any); ok {
-			if id, _ := node["id"].(string); id != "" {
-				owned[id] = node
-			}
-		}
+	if revision := canvasRevision(doc); args.ExpectedRevision != nil && *args.ExpectedRevision != revision {
+		return nil, Conflict("revision_conflict", "画布已变化，请重新核对已验收的分镜和生成目标", map[string]any{"currentRevision": revision})
 	}
+	owned := CanvasNodesByID(doc)
 	seen := make(map[string]bool, len(args.NodeIDs))
 	nodeIDs := make([]string, 0, len(args.NodeIDs))
 	for _, id := range args.NodeIDs {
@@ -277,11 +278,16 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 			proposedTargets = fallbackTargets
 		}
 	}
+	if err := validateProductionMediaChecks(args.MediaChecks, proposedTargets); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(ctx.TurnID) != "" {
 		if recorder, ok := ctx.Domain.(ProposedGenerationRecorder); ok {
 			if err := recorder.RecordAssistantGenerationProposal(ctx.UserID, ctx.TurnID, args.CanvasID, GenerationAuthorization{
-				ProposalID: proposalID,
-				Targets:    proposedTargets,
+				MediaChecks: args.MediaChecks,
+				Actor:       ctx.Caller.Specialist,
+				ProposalID:  proposalID,
+				Targets:     proposedTargets,
 			}); err != nil {
 				return nil, AsError(err)
 			}
@@ -289,6 +295,8 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	order := GenerationOrder{
+		MediaChecks:         args.MediaChecks,
+		Actor:               ctx.Caller.Specialist,
 		OrderID:             proposalID,
 		ProposalID:          proposalID,
 		CanvasID:            args.CanvasID,
@@ -310,6 +318,12 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 		SourceTurnID:        strings.TrimSpace(ctx.TurnID),
 		CreatedAt:           now,
 		UpdatedAt:           now,
+	}
+	if order.Actor != nil {
+		order.FirstBatchReferenceHash, err = order.firstBatchReferenceHash(ctx.Domain, ctx.UserID, owned)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if !ctx.Caller.ReadOnly {
 		if orderRecorder, ok := ctx.Domain.(GenerationOrderRecorder); ok {

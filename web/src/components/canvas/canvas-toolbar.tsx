@@ -5,7 +5,6 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type R
 import { Check, Hand, Images, LayoutTemplate, Map, MousePointer2, Plus, ScanFace, SlidersHorizontal } from "lucide-react";
 
 import { FloatingDock, type FloatingDockCommand } from "@/components/ui/aceternity/floating-dock";
-import { SpotlightSurface } from "@/components/ui/aceternity/spotlight-surface";
 import { useCanvasOverlayLayer } from "@/components/canvas/canvas-overlay-layer";
 import { CanvasCreateMenu, type CanvasCreateCommand } from "@/components/canvas/canvas-create-menu";
 import { useCanvasCreateCommands } from "@/components/canvas/use-canvas-create-commands";
@@ -163,7 +162,7 @@ export function CanvasToolbar({
         const position = getPanelX(rootRef.current, button);
         const width = rootRef.current?.clientWidth ?? 0;
         const menuHalfWidth = Math.min(116, width / 2);
-        setPanelX(workbench ? Math.max(menuHalfWidth, Math.min(position, width - menuHalfWidth)) : position);
+        setPanelX(workbench || assistantLauncher ? Math.max(menuHalfWidth, Math.min(position, width - menuHalfWidth)) : position);
     };
     const placePanel = (event: ReactMouseEvent<HTMLElement>) => setPanelX(getPanelX(rootRef.current, event.currentTarget));
     const runAddAction = (action: () => void) => {
@@ -305,7 +304,7 @@ export function CanvasToolbar({
             },
         } : item);
     const items = [
-        ...mainItemsWithCanvasMode,
+        ...mainItemsWithCanvasMode.filter(item => !assistantLauncher || item.id !== "tool-add"),
         ...(libtvChrome ? [
             {
                 id: "tool-portrait-studio",
@@ -318,6 +317,12 @@ export function CanvasToolbar({
 
     // 中央空白起点与主工具栏共用同一份命令解析，避免素材类型和插件节点逐渐分叉。
     const createCommands = useCanvasCreateCommands(ctx, runAddAction);
+    const createDock = assistantLauncher ? <div className={`canvas-workbench-create${workbench ? "" : " canvas-workbench-create--stacked"}`}>
+        {assistantLauncher}
+        <button ref={addButtonRef} type="button" className="canvas-workbench-add" aria-label="添加节点" title="添加节点" aria-expanded={addOpen} onClick={handlers.onToggleAddPanel}>
+            <Plus size={19} aria-hidden="true" />
+        </button>
+    </div> : null;
     const preferenceItems: MenuProps["items"] = workbench ? [
         ...(!assistantLauncher ? [{ key: "tool-add", label: "添加节点", icon: <Plus size={15} />, onClick: () => {
             if (preferencesButtonRef.current) placeAddMenu(preferencesButtonRef.current);
@@ -392,12 +397,7 @@ export function CanvasToolbar({
             ) : null}
 
             {workbench ? <>
-                {assistantLauncher ? <div className="canvas-workbench-create">
-                    {assistantLauncher}
-                    <button ref={addButtonRef} type="button" className="canvas-workbench-add" aria-label="添加节点" title="添加节点" aria-expanded={addOpen} onClick={handlers.onToggleAddPanel}>
-                        <Plus size={19} aria-hidden="true" />
-                    </button>
-                </div> : null}
+                {createDock}
                 <div className="canvas-workbench-utilities" role="group" aria-label="画布工具">
                     <button type="button" aria-label="切换小地图" title="小地图" aria-pressed={workbench.isMiniMapOpen} onClick={workbench.onToggleMiniMap}>
                         <Map size={16} aria-hidden="true" />
@@ -414,7 +414,7 @@ export function CanvasToolbar({
                     </Dropdown>
                 </div>
             </> : <>
-            {assistantLauncher}
+            {createDock}
             <FloatingDock
                 ref={dockRef}
                 items={items}
@@ -502,9 +502,9 @@ function AddNodeMenu({ x, theme, commands }: {
 }) {
     return (
         <motion.div data-canvas-keyboard-scope initial={{ opacity: 0, scaleY: 0.9, y: 8 }} animate={{ opacity: 1, scaleY: 1, y: 0 }} exit={{ opacity: 0, scaleY: 0.92, y: 6 }} transition={{ duration: aceternityMotion.duration.panel, ease: aceternityMotion.easing.enter }} className="canvas-add-node-menu pointer-events-auto absolute bottom-[var(--canvas-dock-popover-offset)] z-[var(--dock-z-popover)] w-[232px] max-w-[calc(100vw-24px)]" style={{ left: x || "50%", transformOrigin: "bottom center", x: "-50%" }}>
-            <SpotlightSurface spotlightColor={theme.toolbar.itemHover} initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.97, transition: { duration: 0 } }} transition={{ duration: aceternityMotion.duration.instant, ease: aceternityMotion.easing.enter }} className="canvas-create-menu-surface aceternity-floating-panel overflow-hidden rounded-[18px] border p-2 backdrop-blur-2xl" style={{ background: theme.node.fill, borderColor: theme.toolbar.border, color: theme.node.text }} onWheel={(event) => event.stopPropagation()}>
+            <div className="canvas-create-menu-surface overflow-hidden rounded-[18px] border p-2" style={{ background: theme.node.fill, borderColor: theme.toolbar.border, color: theme.node.text }} onWheel={(event) => event.stopPropagation()}>
                 <CanvasCreateMenu commands={commands} layout="list" />
-            </SpotlightSurface>
+            </div>
         </motion.div>
     );
 }

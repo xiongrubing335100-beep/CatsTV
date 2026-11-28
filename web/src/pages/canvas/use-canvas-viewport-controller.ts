@@ -224,6 +224,7 @@ export function useCanvasViewportController({
         fitCanvasSelection,
         focusCanvasImageNode,
         focusCanvasNode,
+        focusNodesInView,
         getCanvasCenter,
         handleCanvasDoubleClick,
         handleViewportChange,

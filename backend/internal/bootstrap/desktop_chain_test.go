@@ -50,7 +50,8 @@ func TestDesktopProfileStartupChain(t *testing.T) {
 	}
 	for _, name := range []string{
 		"server.mjs", "session-identity.mjs", "canvas-turn.mjs", "request-budget.mjs", "durable-request-budget.mjs",
-		"goal-team-tool.mjs", "goal-workers.mjs", "durable-session-repository.mjs", "durable-turn-admission.mjs",
+		"goal-team-tool.mjs", "goal-specialist.mjs", "goal-workers.mjs", "goal-rule-checks.mjs", "goal-delivery.mjs", "goal-media.mjs", "model-dispatch.mjs", "host-http.mjs",
+		"durable-session-repository.mjs", "durable-turn-admission.mjs",
 		"durable-watch-observer.mjs", "durable-detached-reconciler.mjs", "durable-pointer-resolver.mjs",
 		"durable-session-owner.mjs", "durable-turn-projection.mjs", "durable-extensions.mjs", "business-progress.mjs", "durable-turn-budget.mjs", "media-content.mjs", "native-part-store.mjs",
 		"native-history.mjs", "skill-resource.mjs", "active-skills.mjs", "operation-bridge.mjs", "await-business-tasks.mjs", "timeline-delivery.mjs", "canvas-read-view.mjs", "canvas-write-view.mjs",

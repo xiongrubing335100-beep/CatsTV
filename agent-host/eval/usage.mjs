@@ -46,7 +46,7 @@ function fromChunk(chunk) {
     ?? fromUsageObject(chunk?.choices?.[0]?.usage) ?? fromUsageObject(chunk?.response?.usage);
 }
 
-export function extractUsage(text) {
+export function extractUsage(text, { requireComplete = false } = {}) {
   const body = String(text || '');
   let usage = null; let content = ''; const calls = new Map();
   const absorb = (chunk, message) => {
@@ -88,7 +88,8 @@ export function extractUsage(text) {
     cachedTokens,
     cacheKnown: resolved.cacheKnown === true,
     ...(cacheCreationTokens !== undefined ? { cacheCreationTokens } : {}),
-    missing: usage === null,
+    missing: usage === null || (requireComplete && ((resolved.promptTokens ?? resolved.uncachedInputTokens) === undefined ||
+      resolved.completionTokens === undefined)),
     tools: list.map((c) => c.name), calls: list.map((c) => ({ name: c.name, args: c.args.slice(0, 400) })), replied: content.length > 0,
   };
 }

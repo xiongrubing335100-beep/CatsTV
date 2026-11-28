@@ -31,6 +31,8 @@ func registerAgentProxyTurnRoutes(
 	hostJSON func(*gin.Context, string, string, []byte),
 	requireOwnedCanvas func(*gin.Context, string) (json.RawMessage, bool),
 ) {
+	registerSpecialistUndo(r, svc, guard, requireOwnedCanvas)
+	registerAssistantProductionMediaRoutes(r, svc, guard, requireOwnedCanvas)
 	r.POST("/assistant/turns/:turnId/undo", func(c *gin.Context) {
 		if !guard(c, true) {
 			return
@@ -195,6 +197,9 @@ func registerAgentProxyTurnRoutes(
 			PermissionMode  string                    `json:"permissionMode"`
 			CanvasID        string                    `json:"canvasId"`
 			Message         string                    `json:"message"`
+			AgentMode       string                    `json:"agentMode"`
+			NodeHandoff     json.RawMessage           `json:"nodeHandoff"`
+			GoalRevision    *json.RawMessage          `json:"goalRevision"`
 			SelectedNodeIDs []string                  `json:"selectedNodeIds"`
 			SessionID       string                    `json:"sessionId"`
 			RequestID       *string                   `json:"requestId"`
@@ -213,11 +218,6 @@ func registerAgentProxyTurnRoutes(
 		}
 		canvasRaw, allowed := requireOwnedCanvas(c, payload.CanvasID)
 		if !allowed {
-			return
-		}
-		// Automatic continuation turns are started only by the backend worker.
-		// A client-supplied continuationId is never read here.
-		if !stopAssistantContinuationsForIntent(c, svc, host, payload.CanvasID, payload.SessionID) {
 			return
 		}
 		if !assistantturns.ValidMode(payload.PermissionMode) {
@@ -241,26 +241,37 @@ func registerAgentProxyTurnRoutes(
 			return
 		}
 		// 选中对象必须真的属于该画布，否则拒绝（不能借选中绕过 scope）。
+		var selectedKind string
 		if len(payload.SelectedNodeIDs) > 0 {
 			var canvasDoc struct {
-				Nodes []struct {
-					ID string `json:"id"`
-				} `json:"nodes"`
+				Nodes []struct{ ID, Type string } `json:"nodes"`
 			}
 			if err := json.Unmarshal(canvasRaw, &canvasDoc); err != nil {
 				fail(c, http.StatusInternalServerError, app.BadAuthRequest("画布内容无法解析"))
 				return
 			}
-			owned := make(map[string]bool, len(canvasDoc.Nodes))
+			owned := make(map[string]string, len(canvasDoc.Nodes))
 			for _, node := range canvasDoc.Nodes {
-				owned[node.ID] = true
+				owned[node.ID] = node.Type
 			}
 			for _, id := range payload.SelectedNodeIDs {
-				if !owned[id] {
+				kind, found := owned[id]
+				if !found {
 					fail(c, http.StatusBadRequest, app.BadAuthRequest("选中的对象不属于当前画布: "+id))
 					return
 				}
+				selectedKind = kind
 			}
+		}
+		var handoffNodeID string
+		if len(payload.NodeHandoff) > 0 {
+			var kind string
+			if json.Unmarshal(payload.NodeHandoff, &kind) != nil || payload.AgentMode != "super" || payload.GoalRevision != nil ||
+				len(payload.SelectedNodeIDs) != 1 || selectedKind != kind || !supportsNodeHandoff(kind) {
+				fail(c, http.StatusBadRequest, app.BadAuthRequest("节点交接必须指向一张类型匹配的原卡。"))
+				return
+			}
+			handoffNodeID = payload.SelectedNodeIDs[0]
 		}
 		// 轮前快照在转发之前写入：宿主没有画布持久化通道，这个前提只能由后端建立，
 		// 否则撤销会拿不到「这轮开始之前」的文档。范围也只在这里验证并持久化：
@@ -271,8 +282,14 @@ func registerAgentProxyTurnRoutes(
 			failService(c, pinErr)
 			return
 		}
+		// Automatic continuation turns are started only by the backend worker.
+		// A client-supplied continuationId is never read here.
+		if !stopAssistantContinuationsForIntent(c, svc, host, payload.CanvasID, payload.SessionID, handoffNodeID) {
+			return
+		}
 		input := assistantTurnInput(payload.SelectedNodeIDs, references)
 		input.PermissionMode = assistantturns.Mode(payload.PermissionMode)
+		input.HandoffNodeID = handoffNodeID
 		input.SkillPins = pins
 		c.Header("X-Beeftv-Turn-Admission", "unknown")
 		revisionBefore, snapshotErr := svc.BeginAssistantTurn(c.GetString("agentUserId"), payload.CanvasID, turnID, input)

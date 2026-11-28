@@ -1,5 +1,6 @@
 import type { AssistantTurn } from "@/services/api/agent-assistant-turn";
 import type { GoalRevision, GoalTask } from "@/services/api/assistant-goal-team";
+import { goalDeliveryRefs } from "./canvas-delivery-reviews";
 
 function accepted(task: GoalTask) {
     const latest = task.reviewHistory?.at(-1);
@@ -7,8 +8,8 @@ function accepted(task: GoalTask) {
 }
 
 /** A matching string alone is insufficient: a delivery must own this exact canvas node. */
-export function findGoalTextEdit(turns: (AssistantTurn & { undone?: boolean })[], canvasId: string, nodeId: string, before: string): GoalRevision | null {
-    if (!before.trim()) return null;
+export function findGoalTextEdit(turns: (AssistantTurn & { undone?: boolean })[], canvasId: string, nodeId: string, before: string,
+    includeUnreviewed = true): GoalRevision | null {
     for (let i = turns.length - 1; i >= 0; i--) {
         const turn = turns[i];
         if (turn.undone) continue;
@@ -16,15 +17,18 @@ export function findGoalTextEdit(turns: (AssistantTurn & { undone?: boolean })[]
         const changes = change?.canvasChanges?.length ? change.canvasChanges.filter(item => item.canvasId === canvasId) : change ? [change] : [];
         if (changes.some(item => item.deletedNodeIds?.includes(nodeId))) return null;
         const written = changes.some(item => item.createdNodeIds?.includes(nodeId) || item.updatedNodeIds?.includes(nodeId));
-        const bindings = turn.goalTeam?.nodeBindings?.filter(item => item.nodeId === nodeId) ?? [];
+        const foreign = change?.canvasChanges?.length && !changes.length;
+        const bindings = turn.goalTeam ? goalDeliveryRefs(turn.goalTeam).filter(ref => ref.nodeId === nodeId && (ref.kind || !foreign)) : [];
         const edited = turn.goalRevision?.editedNode?.nodeId === nodeId ? turn.goalRevision.editedNode : null;
         if (!written && !bindings.length && !edited) continue;
-        if (turn.agentMode !== "super" || !turn.goalTeam || bindings.length !== 1) return null;
-        const matches = turn.goalTeam.tasks.filter(task => accepted(task) && task.output === before
-            && (!edited || edited.taskId === task.id)
-            && bindings[0].taskId === task.id && bindings[0].version === task.version);
-        if (matches.length !== 1) return null;
-        const taskId = matches[0].id;
+        if (turn.agentMode !== "super" || bindings.length !== 1) return null;
+        const { task, kind, revision } = bindings[0];
+        if (kind === "script" || (edited && edited.taskId !== task.id)) return null;
+        const current = revision === task.version && accepted(task) && before.trim() && task.output === before;
+        const pending = includeUnreviewed && task.version !== undefined && revision <= task.version && edited?.taskId === task.id &&
+            task.manualDraftNeedsReview && ["failed", "cancelled", "blocked"].includes(task.status);
+        if (!current && !pending) return null;
+        const taskId = task.id;
         return { sourceTurnId: turn.turnId, taskIds: [taskId], editedNode: { nodeId, taskId } };
     }
     return null;
@@ -33,7 +37,7 @@ export function findGoalTextEdit(turns: (AssistantTurn & { undone?: boolean })[]
 export type PendingGoalTextEdit = { sessionId: string; nodeId: string; before: string; after: string; revision: GoalRevision };
 
 export function resolvePendingEdit(turns: AssistantTurn[], canvas: string, edit: PendingGoalTextEdit) {
-    if (findGoalTextEdit(turns, canvas, edit.nodeId, edit.after)) return { state: "already_reviewed" } as const;
+    if (findGoalTextEdit(turns, canvas, edit.nodeId, edit.after, false)) return { state: "already_reviewed" } as const;
     const revision = findGoalTextEdit(turns, canvas, edit.nodeId, edit.before);
     if (!revision || revision.editedNode?.taskId !== edit.revision.editedNode?.taskId) return { state: "stale" } as const;
     if (revision.sourceTurnId !== edit.revision.sourceTurnId) {

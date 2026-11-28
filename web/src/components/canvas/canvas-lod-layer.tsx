@@ -113,7 +113,7 @@ export function CanvasLodLayer(props: CanvasLodLayerProps) {
             if (isMedia) {
                 const thumbnail = getCanvasLodThumbnail(node, requestRedraw, allowQueue);
                 if (thumbnail && thumbnail !== "failed") {
-                    const rect = canvasLodContainRect(box, thumbnail.width, thumbnail.height, Boolean(node.metadata?.freeResize));
+                    const rect = canvasLodContainRect(box, thumbnail.width, thumbnail.height);
                     context.drawImage(thumbnail.source, rect.x, rect.y, rect.width, rect.height);
                 } else {
                     context.fillStyle = theme.node.stroke;

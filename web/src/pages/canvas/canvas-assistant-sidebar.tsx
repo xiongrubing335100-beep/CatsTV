@@ -1,7 +1,7 @@
 import { createClientId } from "@/lib/client-id";
 import { Button, Dropdown, Tooltip } from "antd";
-import { ArrowUpRight, ChevronDown, LibraryBig, MessageSquarePlus, PanelLeftClose, Star, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowUpRight, ChevronDown, LibraryBig, MessageSquarePlus, PanelLeftClose, Star, Trash2, Workflow, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { assetLibraryQueryKey, assetPickerQueryKey } from "@/components/assets/asset-view-session";
 import { appQueryClient } from "@/lib/query-client";
@@ -16,13 +16,16 @@ import { assistantInputDraftMode, attachmentFromCanvasReference, attachmentRange
 import { CanvasAssistantAttachments } from "./canvas-assistant-attachments";
 import { ASSISTANT_CONTINUE_PROMPT, ASSISTANT_CHECK_RESULTS_PROMPT, ASSISTANT_STARTER_PROMPTS, appendAssistantDraft, assistantSkillLabel, assistantStatusNotice, assistantVisibleReply } from "./canvas-assistant-copy";
 import type { AssistantMode, GoalTask } from "@/services/api/assistant-goal-team";
-import { AgentModePicker, GoalTeamWelcome, GoalTeamProgress } from "./canvas-assistant-team";
+import { AgentModePicker, GoalDispatchDetails, GoalTeamWelcome } from "./canvas-assistant-team";
+import type { GoalTaskLocation } from "./canvas-goal-progress";
 import { CanvasAssistantComposer } from "./canvas-assistant-composer";
 import { CanvasAssistantReply, CanvasAssistantTurnView, CanvasAssistantUserMessage } from "./canvas-assistant-turn";
+import { assistantPublicDecision } from "./canvas-assistant-goal-result";
 import { AssistantReasoning } from "@/components/ai/message-reasoning";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { ASSISTANT_LIVE_TURN_KEY, ASSISTANT_MAX_WIDTH, ASSISTANT_MIN_WIDTH, type CanvasAssistantController } from "./use-canvas-assistant";
 import { isAssistantProviderUnreadyReason } from "./canvas-assistant-recovery";
+import type { RetryAssistantProductionTarget } from "./use-canvas-assistant-proposal";
 import "./canvas-assistant-sidebar.css";
 import "./canvas-assistant-team.css";
 
@@ -30,16 +33,22 @@ type Props = {
     assistant: CanvasAssistantController;
     canvasTitle: string;
     dockable: boolean;
+    hidden?: boolean;
+    onOpenDispatch?: () => void;
+    onClose?: () => void;
     readOnly: boolean;
     selectedNodeIds: string[];
     references: CanvasResourceReference[];
     onLocateNodes: (nodeIds: string[]) => void;
     onRunProposal: (proposal: AssistantGenerationProposal, turnId: string) => void;
+    onRetryProductionTarget?: RetryAssistantProductionTarget;
     onOpenModelSettings: () => void;
     proposalFeedback?: Record<string, string>;
     runningProposalIds?: ReadonlySet<string>;
     nodes?: CanvasNodeData[];
     focusInputRequest?: number;
+    taskDiscussion?: GoalTaskLocation;
+    onGoalTaskLocated?: (location: GoalTaskLocation) => void;
     continuation?: { pending: boolean; notice: string; stop: () => Promise<void>; refresh: () => void };
 };
 
@@ -66,6 +75,8 @@ export function CanvasAssistantSidebar(props: Props) {
     const [draftMode, setDraftMode] = useState<AssistantMode>("super");
     const focusedRequest = useRef(0);
     const activeRun = assistant.streaming || assistant.awaitingReceipt;
+    const superLive = activeRun && assistant.pendingAgentMode === "super";
+    const separateDispatch = Boolean(props.onOpenDispatch);
     const mode: AssistantMode = activeRun ? assistant.pendingAgentMode ?? "chat" : draftMode;
     const [attachments, setAttachments] = useState<AssistantAttachment[]>([]);
     const [selectedSkills, setSelectedSkills] = useState<AssistantSkillSelection[]>([]);
@@ -87,11 +98,16 @@ export function CanvasAssistantSidebar(props: Props) {
     const inputGeneration = useRef(0);
     const draftIdentity = assistant.canvasId;
     const [selectionAttached, setSelectionAttached] = useState(true);
+    const [dismissedHandoff, setDismissedHandoff] = useState<string>();
+    const [textScope, setTextScope] = useState<string>();
     const [resultSelection, setResultSelection] = useState<AssistantInputDraft["resultSelection"]>(null);
     const resultNodeIds = assistant.sessionId && resultSelection?.sessionId === assistant.sessionId ? resultSelection.nodeIds : [];
     const logRef = useRef<HTMLDivElement | null>(null);
     const sidebarRef = useRef<HTMLDivElement | null>(null);
     const followLatestRef = useRef(true);
+    const sidePanelEntries = usePluginSlot("canvas.sidePanel");
+    const [activeSidePanelId, setActiveSidePanelId] = useState("assistant");
+    const activePluginPanel = sidePanelEntries.find((entry) => entry.payload.id === activeSidePanelId);
     const mediaReferences = references.filter(item => ["image", "video", "audio"].includes(item.kind));
 
     useEffect(() => {
@@ -164,16 +180,49 @@ export function CanvasAssistantSidebar(props: Props) {
     }, [assistant.streaming, assistant.streamed]);
 
     const turnCount = assistant.turns.length;
+    const goalReceipts = useMemo(() => new Map(assistant.turns.flatMap(turn => turn.goalTeam ? [[turn.turnId, turn.goalTeam] as const] : [])), [assistant.turns]);
     useLayoutEffect(() => {
-        const node = logRef.current;
-        if (node && followLatestRef.current) node.scrollTop = node.scrollHeight;
-    }, [turnCount, assistant.streamed, assistant.reasoning, assistant.goalTeam, assistant.pendingUserText, assistant.lifecycleNotice, props.proposalFeedback]);
+        if (props.taskDiscussion) setActiveSidePanelId("assistant");
+    }, [props.taskDiscussion]);
+    useLayoutEffect(() => {
+        const log = logRef.current;
+        if (!log) return;
+        const location = props.taskDiscussion;
+        if (location?.sessionId === assistant.sessionId) {
+            const turn = CSS.escape(!location.turnId || location.turnId === assistant.activeTurnId ? ASSISTANT_LIVE_TURN_KEY : location.turnId);
+            const task = CSS.escape(location.taskId);
+            const details = log.querySelector<HTMLDetailsElement>(`[data-goal-discussion-turn="${turn}"] details[data-goal-discussion-task="${task}"]`);
+            const summary = details?.querySelector("summary");
+            if (details && summary) {
+                followLatestRef.current = false;
+                const dispatch = details.closest<HTMLDetailsElement>("details[data-goal-dispatch]");
+                if (dispatch) dispatch.open = true;
+                details.open = true;
+                summary.focus({ preventScroll: true });
+                log.scrollTop += summary.getBoundingClientRect().top - log.getBoundingClientRect().top - 12;
+                props.onGoalTaskLocated?.(location);
+                return;
+            }
+        }
+        if (followLatestRef.current) log.scrollTop = log.scrollHeight;
+    }, [activePluginPanel, assistant.activeTurnId, assistant.turns, assistant.sessionId, assistant.streamed, assistant.reasoning, assistant.goalTeam, assistant.pendingUserText,
+        assistant.lifecycleNotice, props.onGoalTaskLocated, props.proposalFeedback, props.taskDiscussion]);
 
     const notice = assistant.status && !assistant.status.available && assistant.status.reason !== "host_starting" ? assistantStatusNotice(assistant.status.reason) : null;
     const inputReady = draftLoaded && loadedDraftIdentity === draftIdentity;
     const composerDisabled = readOnly || !inputReady;
     const composerReason = readOnly ? "这个画布是只读的，不能让助手改动。" : !draftLoaded ? "正在读取未发送内容…" : loadedDraftIdentity !== draftIdentity ? "未能读取草稿，请重新读取后继续。" : undefined;
-    const attachedIds = [...new Set([...(selectionAttached ? selectedNodeIds : []), ...resultNodeIds])];
+    const latest = assistant.turns.at(-1);
+    const handoffNode = latest?.nodeHandoff && latest.turnId !== dismissedHandoff && !latest.cancelled && !latest.error &&
+        !latest.goalTeam && !latest.proposals?.length && !revisionTarget && !resultNodeIds.length && mode === "super" && assistantPublicDecision(latest.reply)
+        ? props.nodes?.find(node => node.id === latest.selectedNodeIds[0]) : undefined;
+    const attachedIds = handoffNode ? [handoffNode.id] : [...new Set([...(selectionAttached ? selectedNodeIds : []), ...resultNodeIds])];
+    const singleNode = attachedIds.length === 1 ? props.nodes?.find(node => node.id === attachedIds[0]) : undefined;
+    const textNode = mode === "super" && !revisionTarget && !resultNodeIds.length &&
+        (singleNode?.type === "text" || singleNode?.type === "markdown") ? singleNode : undefined;
+    const textScopeKey = textNode && JSON.stringify([assistant.canvasId, assistant.sessionId, textNode.id]);
+    const scopedText = Boolean(textScopeKey && textScope === textScopeKey);
+    const scopedTextKind = scopedText ? (textNode?.type === "markdown" ? "markdown" : "text") : undefined;
     const prepareResultCheck = useCallback((nodeIds: string[]) => {
         if (!inputReady || readOnly || assistant.streaming || assistant.sessionBusy || !assistant.sessionId) return;
         setDraft(current => appendAssistantDraft(current, ASSISTANT_CHECK_RESULTS_PROMPT));
@@ -194,13 +243,15 @@ export function CanvasAssistantSidebar(props: Props) {
         setDraft("");
         setRevisionTarget(undefined);
         setResultSelection(null);
+        setTextScope(undefined);
         setAttachments([]); setSelectedSkills([]);
         // @ 引用到的素材库素材由界面按用户原文推导后交给后端校验归属：
         // 模型不能自己声明要读哪些素材。
         const assetReferences = [...new Set([...referencedAssetIdsInPrompt(text), ...attachments.flatMap(item => item.assetId ? [item.assetId] : [])])]
             .map((id) => ({ kind: "asset" as const, id }));
-        void assistant.send(text, assistant.streaming ? [] : attachedIds, assetReferences, { attachments, skills: selectedSkills, agentMode: !assistant.streaming && mode === "super" ? "super" : undefined, goalRevision: !assistant.streaming && mode === "super" ? revisionTarget?.revision : undefined });
-    }, [assistant, attachedIds, attachments, draft, mode, revisionTarget, revisionSessionMismatch, draftIdentity, draftLoaded, loadedDraftIdentity, readOnly, selectedSkills, uploads.length]);
+        void assistant.send(text, assistant.streaming ? [] : attachedIds, assetReferences, { attachments, skills: selectedSkills, agentMode: !assistant.streaming && mode === "super" ? "super" : undefined, goalRevision: !assistant.streaming && mode === "super" ? revisionTarget?.revision : undefined,
+            nodeHandoff: assistant.streaming ? undefined : handoffNode ? latest?.nodeHandoff : scopedTextKind });
+    }, [assistant, attachedIds, attachments, draft, handoffNode, latest, mode, revisionTarget, revisionSessionMismatch, draftIdentity, draftLoaded, loadedDraftIdentity, readOnly, scopedTextKind, selectedSkills, uploads.length]);
 
     const startResize = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
         event.preventDefault();
@@ -221,6 +272,8 @@ export function CanvasAssistantSidebar(props: Props) {
     const sessionTitle = assistant.sessions.find(item => item.sessionId === assistant.sessionId)?.title;
     const latestTurn = assistant.turns.at(-1);
     const conversationMode = activeRun || !latestTurn ? mode : latestTurn.agentMode ?? "chat";
+    const showGoalResults = separateDispatch && conversationMode === "super";
+    const planDecisions = showGoalResults ? assistant.plan?.items.filter(item => item.status === "needs_user" || item.status === "blocked") : undefined;
     const heading = conversationMode === "super" ? "Super Agent" : sessionTitle || "普通对话";
     const sessionItems = assistant.sessions.length
         ? assistant.sessions.map((item) => {
@@ -253,19 +306,16 @@ export function CanvasAssistantSidebar(props: Props) {
           })
         : [{ key: "empty", label: "还没有别的对话", disabled: true }];
 
-    const sidePanelEntries = usePluginSlot("canvas.sidePanel");
-    const [activeSidePanelId, setActiveSidePanelId] = useState<string>("assistant");
-    const activePluginPanel = sidePanelEntries.find((entry) => entry.payload.id === activeSidePanelId);
     useEffect(() => {
         const request = props.focusInputRequest;
-        if (!request || request === focusedRequest.current || !inputReady || readOnly) return;
+        if (props.hidden || !request || request === focusedRequest.current || !inputReady || readOnly) return;
         if (activePluginPanel) {
             setActiveSidePanelId("assistant");
             return;
         }
         panelRef.current?.querySelector<HTMLElement>('.canvas-assistant-input [role="textbox"], .canvas-assistant-input textarea')?.focus();
         focusedRequest.current = request;
-    }, [activePluginPanel, inputReady, props.focusInputRequest, readOnly]);
+    }, [activePluginPanel, inputReady, props.focusInputRequest, props.hidden, readOnly]);
     const ActivePluginPanelComp = activePluginPanel?.payload.component;
 
     const content = (
@@ -294,11 +344,16 @@ export function CanvasAssistantSidebar(props: Props) {
                     </button>
                 </Tooltip>
                 <div className="canvas-assistant-header-spacer" />
+                {props.onOpenDispatch ? <Tooltip title="调度总台">
+                    <button type="button" className="canvas-assistant-header-action" aria-label="打开调度总台" onClick={props.onOpenDispatch}>
+                        <Workflow size={16} aria-hidden="true" />
+                    </button>
+                </Tooltip> : null}
                 <Tooltip title="技能市场">
                     <Link to="/applications?tab=skills" className="canvas-assistant-header-action" aria-label="打开技能市场和我的投稿"><LibraryBig size={16} aria-hidden="true" /></Link>
                 </Tooltip>
                 <Tooltip title="收起 Agent">
-                    <button type="button" className="canvas-assistant-header-action" aria-label="关闭 Agent" onClick={() => assistant.setOpen(false)}>
+                    <button type="button" className="canvas-assistant-header-action" aria-label="关闭 Agent" onClick={props.onClose ?? (() => assistant.setOpen(false))}>
                         <PanelLeftClose size={17} aria-hidden="true" />
                     </button>
                 </Tooltip>
@@ -361,6 +416,8 @@ export function CanvasAssistantSidebar(props: Props) {
                     <CanvasAssistantTurnView
                         key={turn.turnId}
                         turn={turn}
+                        separateDispatch={separateDispatch}
+                        sourceGoalTeam={goalReceipts.get(turn.goalTeam?.sourceTurnId ?? turn.goalRevision?.sourceTurnId ?? "")}
                         onReviseTask={inputReady && !readOnly && !activeRun && !assistant.sessionBusy && assistant.sessionId ? task => prepareRevision(turn.turnId, task) : undefined}
                         canvasId={assistant.canvasId}
                         sessionId={assistant.sessionId}
@@ -371,7 +428,10 @@ export function CanvasAssistantSidebar(props: Props) {
                         generationDisabled={assistant.streaming || assistant.sessionBusy || assistant.awaitingReceipt || !assistant.historyLoaded || Boolean(assistant.historyError)}
                         onLocate={onLocateNodes}
                         onUndo={(turnId) => void assistant.undoTurn(turnId)}
+                        undoDisabled={readOnly || activeRun || assistant.sessionBusy || !assistant.historyLoaded || Boolean(assistant.historyError)}
+                        onUndoSpecialist={readOnly ? undefined : assistant.undoSpecialist}
                         onRunProposal={onRunProposal}
+                        onRetryProductionTarget={readOnly ? undefined : props.onRetryProductionTarget}
                         onRunScriptProposal={(proposal, turnId, alwaysAllow) => void assistant.runScriptProposal(proposal, turnId, alwaysAllow)}
                         runningScriptProposalIds={assistant.runningScriptProposalIds}
                         scriptProposalFeedback={assistant.scriptProposalFeedback}
@@ -384,7 +444,10 @@ export function CanvasAssistantSidebar(props: Props) {
                     />
                 ))}
 
-                <CanvasAssistantPlan plan={assistant.plan} />
+                {showGoalResults ? planDecisions?.map(item => <div className="canvas-assistant-card" key={item.id}>
+                    <strong>{item.title}</strong>{item.note ? <p>{item.note}</p> : null}
+                </div>) : !superLive || assistant.plan?.items.some(item => item.status === "needs_user" || item.status === "blocked")
+                    ? <CanvasAssistantPlan plan={assistant.plan} /> : null}
                 <AssistantPublicationEntry canvasId={assistant.canvasId} turnCount={assistant.turns.length} running={assistant.streaming} />
                 {props.continuation?.notice ? <div className="canvas-assistant-card" aria-label="自动继续状态">
                     <span role="status">{props.continuation.notice}</span>
@@ -392,18 +455,17 @@ export function CanvasAssistantSidebar(props: Props) {
                         {props.continuation.pending ? <Button size="small" onClick={() => void props.continuation?.stop()}>停止自动继续</Button> : null}
                         <Button size="small" onClick={props.continuation.refresh}>重新读取</Button>
                     </div>
-                </div> : assistant.plan?.items.some(item => item.status !== "done") ? <p className="canvas-assistant-meta">确认过的素材会自动制作并继续原计划；需要新增素材时，会先向你确认。</p> : null}
+                </div> : !showGoalResults && assistant.plan?.items.some(item => item.status !== "done") ? <p className="canvas-assistant-meta">确认过的素材会自动制作并继续原计划；需要新增素材时，会先向你确认。</p> : null}
 
                 {assistant.pendingUserText || assistant.pendingAttachments.length ? (
-                    <div className="canvas-assistant-turn">
-                        <CanvasAssistantUserMessage text={assistant.pendingUserText || ""} selectedCount={assistant.pendingSelectedNodeIds.length} continuationId={assistant.pendingContinuationId} />
+                    <div className="canvas-assistant-turn" data-goal-discussion-turn={ASSISTANT_LIVE_TURN_KEY}>
+                        {!(showGoalResults && (assistant.pendingContinuationId || (assistant.pendingGoalRevision && !assistant.pendingGoalRevision.editedNode))) ? <CanvasAssistantUserMessage text={assistant.pendingUserText || ""} selectedCount={assistant.pendingSelectedNodeIds.length} continuationId={assistant.pendingContinuationId} nodes={props.nodes} /> : null}
                         <CanvasAssistantAttachments attachments={assistant.pendingAttachments} />
                         {assistant.awaitingReceipt ? <p className="canvas-assistant-meta" role="status">正在读取这次处理的最终结果，已有内容仍然保留。</p> : null}
                         {assistant.pendingSkills.map(skill => <span className="canvas-assistant-chip" key={skill.skillId}>{assistantSkillLabel(skill)}</span>)}
-                        {/* 正在生成的思考与下面的正文分开显示，默认折叠。 */}
-                        <AssistantReasoning segments={assistant.reasoning} open={assistant.reasoningOpen[ASSISTANT_LIVE_TURN_KEY] === true} onOpenChange={(open) => assistant.setReasoningOpen(ASSISTANT_LIVE_TURN_KEY, open)} />
-                        <GoalTeamProgress live team={assistant.goalTeam} />
-                        {assistantVisibleReply(assistant.streamed || "") ? <CanvasAssistantReply text={assistant.streamed} /> : null}
+                        {!superLive ? <AssistantReasoning segments={assistant.reasoning} open={assistant.reasoningOpen[ASSISTANT_LIVE_TURN_KEY] === true} onOpenChange={(open) => assistant.setReasoningOpen(ASSISTANT_LIVE_TURN_KEY, open)} /> : null}
+                        {!separateDispatch ? <GoalDispatchDetails live team={assistant.goalTeam} /> : null}
+                        {!superLive && assistantVisibleReply(assistant.streamed || "") ? <CanvasAssistantReply text={assistant.streamed} /> : null}
                         {assistant.supplements.map((item, index) => <div key={index} className="canvas-assistant-supplement">
                             <CanvasAssistantUserMessage text={item.text} selectedCount={0} />
                             <CanvasAssistantAttachments attachments={item.attachments || []} />
@@ -417,7 +479,7 @@ export function CanvasAssistantSidebar(props: Props) {
                                         <span />
                                         <span />
                                     </span>
-                                    <span className="canvas-assistant-working-text">{assistant.lifecycleNotice || "助手正在处理…"}</span>
+                                    <span className="canvas-assistant-working-text">{superLive ? "正在处理创作目标…" : assistant.lifecycleNotice || "助手正在处理…"}</span>
                                 </div>
                                 {slowStreamingHint && assistant.pendingAgentMode !== "super" ? <p className="canvas-assistant-meta" role="status">思考耗时较长，若开启了系统代理或 VPN 请检查网络连通性，也可点击下方停止后重试。</p> : null}
                             </>
@@ -457,17 +519,21 @@ export function CanvasAssistantSidebar(props: Props) {
                 disabledReason={composerReason}
                 references={references}
                 selectedCount={attachedIds.length}
+                selectionLabel={handoffNode ? `继续处理「${handoffNode.title}」` : singleNode?.title}
                 selectionAttached={attachedIds.length > 0}
-                onDetachSelection={() => { setSelectionAttached(false); setResultSelection(null); }}
+                onDetachSelection={() => { if (handoffNode) setDismissedHandoff(latest?.turnId); setSelectionAttached(false); setResultSelection(null); setTextScope(undefined); }}
                 modelBusy={assistant.modelBusy}
                 canSupplement={assistant.canSupplement}
                 supplementBusy={assistant.supplementBusy}
                 hasAttachments={inputReady && attachments.length > 0}
-                inputBusy={revisionSessionMismatch || !draftLoaded || loadedDraftIdentity !== draftIdentity || assistant.awaitingReceipt || uploads.length > 0 || attachments.some(item => Boolean(attachmentRangeError(item)))}
+                inputBusy={revisionSessionMismatch || !draftLoaded || loadedDraftIdentity !== draftIdentity || assistant.awaitingReceipt || assistant.sessionBusy || uploads.length > 0 || attachments.some(item => Boolean(attachmentRangeError(item)))}
                 onFiles={addFiles}
                 onOpenReferences={() => { setReferencePickerOpen(value => !value); setSkillsOpen(false); }}
                 onOpenSkills={() => { setSkillsOpen(value => !value); setReferencePickerOpen(false); void loadSkills(); }}
                 inputContent={<>
+                    {textScopeKey && !handoffNode && !activeRun && !composerDisabled ? <button type="button"
+                        className="canvas-assistant-chip canvas-assistant-text-scope" aria-pressed={scopedText}
+                        onClick={() => setTextScope(scopedText ? undefined : textScopeKey)}>仅改原卡</button> : null}
                     {inputReady && revisionTarget ? <span className="canvas-assistant-chip">
                         返工 · {revisionTarget.title}{revisionSessionMismatch ? "（请切回原对话或移除）" : ""}
                         <button type="button" aria-label="移除返工任务" onClick={() => setRevisionTarget(undefined)}><X size={12} /></button>
@@ -500,7 +566,7 @@ export function CanvasAssistantSidebar(props: Props) {
     );
 
     return (
-        <aside ref={sidebarRef} className="canvas-assistant-sidebar" data-assistant-overlay={!dockable || undefined} aria-label="BeefTV Agent" style={{ width: assistant.width }}>
+        <aside ref={sidebarRef} hidden={props.hidden} className="canvas-assistant-sidebar" data-assistant-overlay={!dockable || undefined} aria-label="BeefTV Agent" style={{ width: assistant.width }}>
             {dockable ? <button
                 type="button"
                 className="canvas-assistant-resize"

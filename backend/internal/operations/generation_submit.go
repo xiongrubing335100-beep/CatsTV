@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"infinite-canvas/backend/internal/assistantturns"
 	"infinite-canvas/backend/internal/modelcatalog"
 	"infinite-canvas/backend/internal/providerpreset"
 )
@@ -61,13 +62,16 @@ func GenerationTargetsEqual(left, right []GenerationTarget) bool {
 }
 
 type GenerationAuthorization struct {
-	SourceTurnID string             `json:"sourceTurnId"`
-	ProposalID   string             `json:"proposalId"`
-	Targets      []GenerationTarget `json:"targets"`
+	MediaChecks  map[string]MediaAcceptance      `json:"mediaChecks,omitempty"`
+	Actor        *assistantturns.SpecialistActor `json:"actor,omitempty"`
+	SourceTurnID string                          `json:"sourceTurnId"`
+	ProposalID   string                          `json:"proposalId"`
+	Targets      []GenerationTarget              `json:"targets"`
 }
 
 func (a GenerationAuthorization) SamePlan(other GenerationAuthorization) bool {
-	return a.SourceTurnID == other.SourceTurnID && a.ProposalID == other.ProposalID && GenerationTargetsEqual(a.Targets, other.Targets)
+	return a.SourceTurnID == other.SourceTurnID && a.ProposalID == other.ProposalID &&
+		GenerationTargetsEqual(a.Targets, other.Targets) && reflect.DeepEqual(a.MediaChecks, other.MediaChecks)
 }
 
 type GenerationOrderStatus string
@@ -94,32 +98,36 @@ type GenerationOrderTargetView struct {
 // GenerationOrder 是所有入口（内置助手、外部 MCP/CLI、确定性脚本）统一的生成单。
 // 遵循「开单 → 批准 → 凭单执行」，任何付费生成都留有可核对的生成单记录。
 type GenerationOrder struct {
-	OrderID             string                      `json:"orderId"`
-	ProposalID          string                      `json:"proposalId"`
-	CanvasID            string                      `json:"canvasId"`
-	CanvasRevision      int64                       `json:"canvasRevision"`
-	ModelConfigRevision int64                       `json:"modelConfigRevision"`
-	CallerKind          CallerKind                  `json:"callerKind"`
-	CallerClient        string                      `json:"callerClient,omitempty"`
-	ApprovalMode        ApprovalMode                `json:"approvalMode"`
-	Status              GenerationOrderStatus       `json:"status"`
-	ApprovedBy          string                      `json:"approvedBy,omitempty"`
-	ApprovedAt          string                      `json:"approvedAt,omitempty"`
-	Kind                string                      `json:"kind"`
-	Model               string                      `json:"model"`
-	ModelKey            string                      `json:"modelKey"`
-	Pricing             any                         `json:"pricing"`
-	Note                string                      `json:"note,omitempty"`
-	NodeIDs             []string                    `json:"nodeIds"`
-	ProductionNodeIDs   []string                    `json:"productionNodeIds,omitempty"`
-	Targets             []GenerationTarget          `json:"targets"`
-	TargetViews         []GenerationOrderTargetView `json:"targetViews,omitempty"`
-	SourceTurnID        string                      `json:"sourceTurnId,omitempty"`
-	TaskIDs             []string                    `json:"taskIds,omitempty"`
-	Regenerate          bool                        `json:"regenerate,omitempty"`
-	ContinuationID      string                      `json:"continuationId,omitempty"`
-	CreatedAt           string                      `json:"createdAt"`
-	UpdatedAt           string                      `json:"updatedAt"`
+	MediaChecks             map[string]MediaAcceptance      `json:"mediaChecks,omitempty"`
+	RetryTaskIDs            map[string]string               `json:"retryTaskIds,omitempty"`
+	FirstBatchReferenceHash string                          `json:"firstBatchReferenceHash,omitempty"`
+	Actor                   *assistantturns.SpecialistActor `json:"actor,omitempty"`
+	OrderID                 string                          `json:"orderId"`
+	ProposalID              string                          `json:"proposalId"`
+	CanvasID                string                          `json:"canvasId"`
+	CanvasRevision          int64                           `json:"canvasRevision"`
+	ModelConfigRevision     int64                           `json:"modelConfigRevision"`
+	CallerKind              CallerKind                      `json:"callerKind"`
+	CallerClient            string                          `json:"callerClient,omitempty"`
+	ApprovalMode            ApprovalMode                    `json:"approvalMode"`
+	Status                  GenerationOrderStatus           `json:"status"`
+	ApprovedBy              string                          `json:"approvedBy,omitempty"`
+	ApprovedAt              string                          `json:"approvedAt,omitempty"`
+	Kind                    string                          `json:"kind"`
+	Model                   string                          `json:"model"`
+	ModelKey                string                          `json:"modelKey"`
+	Pricing                 any                             `json:"pricing"`
+	Note                    string                          `json:"note,omitempty"`
+	NodeIDs                 []string                        `json:"nodeIds"`
+	ProductionNodeIDs       []string                        `json:"productionNodeIds,omitempty"`
+	Targets                 []GenerationTarget              `json:"targets"`
+	TargetViews             []GenerationOrderTargetView     `json:"targetViews,omitempty"`
+	SourceTurnID            string                          `json:"sourceTurnId,omitempty"`
+	TaskIDs                 []string                        `json:"taskIds,omitempty"`
+	Regenerate              bool                            `json:"regenerate,omitempty"`
+	ContinuationID          string                          `json:"continuationId,omitempty"`
+	CreatedAt               string                          `json:"createdAt"`
+	UpdatedAt               string                          `json:"updatedAt"`
 }
 
 type AuthorizedGenerationAdmission interface {
@@ -256,6 +264,9 @@ func admitGeneration(ctx *Context, raw json.RawMessage, mode generationAdmission
 			}
 			if order == nil || order.CanvasID != args.CanvasID {
 				return nil, NotFound("generation_order_not_found", "生成单不存在")
+			}
+			if order.Actor != nil {
+				return nil, PermissionDenied("generation_approval_required", "专员生成单须在工作区确认")
 			}
 			existingOrder = order
 		}

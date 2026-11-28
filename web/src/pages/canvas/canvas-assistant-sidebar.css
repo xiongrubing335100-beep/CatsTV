@@ -141,6 +141,11 @@
     flex-direction: column;
     gap: 16px;
 }
+.canvas-assistant-turn:empty { display: none; }
+.canvas-assistant-text-scope[aria-pressed="true"] {
+    color: var(--foreground);
+    border-color: var(--foreground);
+}
 .canvas-assistant-user {
     align-self: flex-end;
     max-width: 86%;

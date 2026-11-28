@@ -1,18 +1,20 @@
 // sim-go 的共享状态：每次 createSimGo 建一份，各模块显式接收，不再藏在闭包变量里。
 
 import { clone } from './common.mjs';
+import { CAPABILITY_DESCRIPTORS } from './capabilities.mjs';
 import { loadOperationDescriptors, createTaskWaitDescriptor, createModelCatalog } from './fixtures.mjs';
 import { loadBuiltinSkill } from './skills.mjs';
 
 export function createSimState(options = {}) {
-  const descriptors = loadOperationDescriptors();
+  const waitDescriptor = createTaskWaitDescriptor();
+  const descriptors = loadOperationDescriptors().filter(({ id }) => id !== waitDescriptor.id && !Object.hasOwn(CAPABILITY_DESCRIPTORS, id));
   const state = {
     options,
     hostToken: options.hostToken || '',
     defaultCanvasId: options.defaultCanvasId || 'canvas-1',
     descriptors,
     descriptorMap: new Map(descriptors.map((d) => [d.id, d])),
-    waitDescriptor: createTaskWaitDescriptor(),
+    waitDescriptor,
     // 未开启时描述符和操作都不存在：只从 /api/ops 藏起来不够，直接 HTTP 调用也要按未知操作拒绝。
     taskWaitExposed: false,
     // 尚未进入真实后端的模拟能力；由 --sim-capabilities 打开，默认不改变工具面。

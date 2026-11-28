@@ -9,7 +9,7 @@
 .canvas-team-header { display: flex; align-items: center; gap: 6px; padding: 3px 1px 6px; color: var(--muted-foreground); }
 .canvas-team-header strong { font-size: 12px; font-weight: 500; }
 .canvas-team-task-heading strong { font-size: 13px; font-weight: 550; }
-.canvas-team-count, .canvas-team-role, .canvas-team-status { font-size: 11px; color: var(--muted-foreground); }
+.canvas-team-count, .canvas-team-task-heading small, .canvas-team-status { font-size: 11px; color: var(--muted-foreground); }
 .canvas-team-count { margin-left: auto; }
 .canvas-team-tasks { padding: 0; margin: 0; list-style: none; }
 .canvas-team-round { padding-top: 8px; font-size: 11px; color: var(--muted-foreground); }
@@ -35,6 +35,29 @@
 .canvas-team-reviews > strong, .canvas-team-rework, .canvas-team-revise { display: flex; align-items: center; gap: 5px; }
 .canvas-team-reviews ol { display: grid; gap: 5px; margin: 4px 0 0; padding: 0; list-style: none; }
 .canvas-team-reviews li span, .canvas-team-rework { color: var(--muted-foreground); }
+.canvas-team-reviews li p { white-space: pre-line; }
 .canvas-team-revise { justify-self: start; border: 1px solid var(--border); padding: 4px 8px; border-radius: var(--radius-sm); }
-.canvas-team-revise:hover { background: var(--muted); }
+.canvas-team-revise:enabled:hover { background: var(--muted); }
+.canvas-team-revise:disabled { cursor: default; color: var(--user-ink-muted); }
 .canvas-team-revise:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.canvas-assistant-dispatch {
+    margin-block: var(--space-2);
+}
+
+.canvas-assistant-dispatch > summary {
+    display: inline-flex;
+    min-height: 28px;
+    align-items: center;
+    gap: var(--space-2);
+    border-radius: var(--r-sm);
+    padding-inline: var(--space-2);
+    color: var(--muted-foreground);
+    cursor: pointer;
+    font-size: var(--fs-caption);
+    list-style: none;
+}
+
+.canvas-assistant-dispatch > summary::-webkit-details-marker { display: none; }
+.canvas-assistant-dispatch > summary:is(:hover, :focus-visible) { color: var(--foreground); background: var(--surface-hover); }
+.canvas-assistant-dispatch > summary:focus-visible { outline: 2px solid var(--ring); }
+.canvas-assistant-dispatch[open] > summary { margin-block-end: var(--space-2); }

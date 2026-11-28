@@ -40,6 +40,9 @@ export const NODE_DEFAULT_SIZE = {
 export const NODE_SPECS = {
     [CanvasNodeType.Image]: {
         ...NODE_DEFAULT_SIZE[CanvasNodeType.Image],
+        // The blank card starts square. Generated results use their own aspect ratio.
+        width: 420,
+        height: 420,
         metadata: { content: "", status: "idle" },
     },
     [CanvasNodeType.Text]: {

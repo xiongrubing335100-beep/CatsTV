@@ -429,7 +429,7 @@ function useScreenAnchor(
             observer.disconnect();
             unsubscribe();
         };
-    }, [containerRef, node.height, node.id, node.metadata?.freeResize, node.position.x, node.position.y, node.width, ref, viewport]);
+    }, [containerRef, node.height, node.id, node.position.x, node.position.y, node.width, ref, viewport]);
 }
 
 function imageScreenRect(node: CanvasNodeData, viewport: ViewportTransform, imageWidth: number, imageHeight: number) {
@@ -437,7 +437,7 @@ function imageScreenRect(node: CanvasNodeData, viewport: ViewportTransform, imag
     const nodeHeight = node.height * viewport.k;
     const nodeLeft = viewport.x + node.position.x * viewport.k;
     const nodeTop = viewport.y + node.position.y * viewport.k;
-    if (node.metadata?.freeResize || !imageWidth || !imageHeight) return { left: nodeLeft, top: nodeTop, width: nodeWidth, height: nodeHeight };
+    if (!imageWidth || !imageHeight) return { left: nodeLeft, top: nodeTop, width: nodeWidth, height: nodeHeight };
     const scale = Math.min(nodeWidth / imageWidth, nodeHeight / imageHeight);
     const width = imageWidth * scale;
     const height = imageHeight * scale;

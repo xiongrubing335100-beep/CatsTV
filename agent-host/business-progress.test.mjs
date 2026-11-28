@@ -22,3 +22,13 @@ test('background details cannot erase a retry and matching business completion c
   expect(durableLifecycleState(progress, { type: 'tool_execution_end', toolName: 'other' })).toEqual(progress);
   expect(durableLifecycleState(progress, { type: 'tool_execution_end', toolName: progress.toolName })).toEqual({ type: 'lifecycle', phase: 'tool_end', toolName: progress.toolName });
 });
+
+test('goal refreshes from canvas binding and real media sync reach live observers', () => {
+  const goalTeam = { goal: '港口', status: 'running', tasks: [{ id: 'voice', taskId: 'saved-audio', status: 'completed' }] };
+  const details = { beeftvProgress: { stage: 'delegating', goalTeam } };
+  for (const toolName of ['goal_delivery_bind', 'goal_delivery_save_script', 'goal_media_sync']) {
+    const event = { type: 'tool_execution_update', toolName, details };
+    expect(durableStreamEvents(event)).toEqual([{ type: 'lifecycle', phase: 'business', toolName, stage: 'delegating', goalTeam }]);
+  }
+  expect(businessLifecycle('unrelated_tool', details)).toBeNull();
+});

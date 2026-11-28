@@ -125,7 +125,7 @@ export function useCanvasProjectActions({
     message,
 }: ProjectActionsParams) {
     const { containerRef, viewport } = viewportState;
-    const { fitCanvasContent, fitCanvasSelection, focusCanvasImageNode, focusCanvasNode, screenToCanvas, zoomCanvasIn, zoomCanvasOut, zoomToActualSize } = viewportController;
+    const { fitCanvasContent, fitCanvasSelection, focusCanvasImageNode, focusCanvasNode, focusNodesInView, screenToCanvas, zoomCanvasIn, zoomCanvasOut, zoomToActualSize } = viewportController;
     const { nodes, nodesRef, connections, connectionsRef, setNodes, setConnections } = document;
     const {
         openTextNodeEditor,
@@ -451,6 +451,11 @@ export function useCanvasProjectActions({
         },
         [containerRef, fitCanvasSelection, message, nodesRef, selectedNodeIdsRef, setSelectedConnectionId, setSelectedNodeIds],
     );
+    const locateLauncherReferences = useCallback((nodeIds: string[]) => {
+        const requested = new Set(nodeIds);
+        const targets = nodesRef.current.filter(node => requested.has(node.id));
+        if (focusNodesInView(targets, 1.25)) highlightAssistantNodes(containerRef.current, targets.map(node => node.id), 1100, "reference");
+    }, [containerRef, focusNodesInView, nodesRef]);
 
     const activeTasksRef = useRef(activeTasks);
     activeTasksRef.current = activeTasks;
@@ -564,6 +569,7 @@ export function useCanvasProjectActions({
         renderCanvasNodeContent,
         retryCanvasNode,
         locateAssistantNodes,
+        locateLauncherReferences,
         handleCancelNodeTask,
         openCanvasNodeVersions,
         viewCanvasNodeImage,

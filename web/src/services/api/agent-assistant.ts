@@ -2,9 +2,10 @@
 // 三个端点的真实路径都在 /api/assistant/* 下；写错路径会让面板永远拿不到回复。
 import type { AgentLifecycleEvent, AgentTurnEnd, AssistantHistory, AssistantSessionList, StreamHandlers } from "./agent-assistant-turn";
 export type * from "./agent-assistant-turn";
-import type { GoalRevision } from "./assistant-goal-team";
+import type { GoalRevision, SpecialistActor, SpecialistUndoReceipt } from "./assistant-goal-team";
 import type { CostEstimate, CostSummary } from "./cost-estimate";
 import { ApiError, apiBaseURL, http } from "./request";
+import type { TaskOutcome } from "@/lib/task-outcome";
 import { isDesktopStreamingAvailable } from "@/services/workspace-startup-state";
 
 /** 后端给出的不可用原因（穷举，见契约 A1）；未知值一律走兜底文案。 */
@@ -74,9 +75,9 @@ export type AssistantMediaFacts = {
 export type AssistantTurnChange = {
     revisionBefore: number;
     revisionAfter: number;
-    createdNodeIds: string[];
-    updatedNodeIds: string[];
-    createdEdgeIds: string[];
+    createdNodeIds: string[] | null;
+    updatedNodeIds: string[] | null;
+    createdEdgeIds: string[] | null;
     timelineUpdated?: boolean;
     deletedNodeIds?: string[];
     deletedEdgeIds?: string[];
@@ -102,6 +103,7 @@ export type GenerationOrderTargetView = {
 
 export type GenerationOrder = {
     orderId: string;
+    actor?: SpecialistActor;
     proposalId: string;
     canvasId: string;
     canvasRevision: number;
@@ -130,6 +132,7 @@ export type GenerationOrder = {
 /** 付费生成提议（生成单）：后端只登记，不生成、不扣费，批准后统一按生成单执行。 */
 export type AssistantGenerationProposal = {
     proposalId: string;
+    specialist?: SpecialistActor;
     orderId?: string;
     kind: "image" | "video" | "audio";
     nodeIds: string[];
@@ -237,6 +240,30 @@ export async function confirmAssistantProduction(canvasId: string, turnId: strin
     return http.post<{ taskIds: string[]; continuationId: string; orderId?: string; order?: GenerationOrder }>(`/assistant/turns/${encodeURIComponent(turnId)}/proposals/${encodeURIComponent(normalized.proposalId)}/production`, {
         canvasId, kind: normalized.kind, nodeIds: normalized.nodeIds, targets: normalized.production?.targets, continuePlan,
     }, await uiSessionConfig());
+}
+
+export type AssistantProductionTargetStatus = {
+    nodeId: string;
+    kind: AssistantGenerationProposal["kind"];
+    taskId?: string;
+    outcome?: TaskOutcome;
+    retryAllowed?: boolean;
+    bindingState?: "waiting" | "ready" | "failed" | "target_changed";
+};
+
+export async function getAssistantProductionStatus(canvasId: string, turnId: string, signal?: AbortSignal) {
+    return http.get<{ proposals: { proposalId: string; awaitingAdmission?: boolean; targets: AssistantProductionTargetStatus[] }[] }>(
+        `/assistant/turns/${encodeURIComponent(turnId)}/production-status`,
+        { ...(await assistantReadConfig()), params: { canvasId }, signal },
+    );
+}
+
+export async function retryAssistantProduction(canvasId: string, turnId: string, proposalId: string, taskId: string) {
+    return http.post<{ canvasId: string; nodeId: string; taskId: string; continuationId?: string; revision: number }>(
+        `/assistant/turns/${encodeURIComponent(turnId)}/proposals/${encodeURIComponent(proposalId)}/retry`,
+        { canvasId, taskId },
+        await assistantMutationConfig(),
+    );
 }
 
 export async function listGenerationOrders(canvasId: string) {
@@ -375,8 +402,8 @@ export async function restartAgentHost(): Promise<void> {
 }
 
 /** 读取失败必须与空历史区分，由界面保留原内容并提供重新读取。 */
-export async function listAssistantSessions(canvasId: string): Promise<AssistantSessionList> {
-    return http.get<AssistantSessionList>(`/assistant/sessions?canvasId=${encodeURIComponent(canvasId)}`, await assistantReadConfig());
+export async function listAssistantSessions(canvasId: string, signal?: AbortSignal): Promise<AssistantSessionList> {
+    return http.get<AssistantSessionList>(`/assistant/sessions?canvasId=${encodeURIComponent(canvasId)}`, { ...(await assistantReadConfig()), signal });
 }
 
 export async function createAssistantSession(canvasId: string): Promise<string | null> {
@@ -402,10 +429,10 @@ export async function deleteAssistantSession(canvasIdOrSessionId: string, maybeS
     );
 }
 
-export async function getAssistantHistory(canvasId: string, sessionId?: string): Promise<AssistantHistory> {
+export async function getAssistantHistory(canvasId: string, sessionId?: string, signal?: AbortSignal): Promise<AssistantHistory> {
     const query = new URLSearchParams({ canvasId });
     if (sessionId) query.set("sessionId", sessionId);
-    const data = await http.get<AssistantHistory>(`/assistant/history?${query.toString()}`, await assistantReadConfig());
+    const data = await http.get<AssistantHistory>(`/assistant/history?${query.toString()}`, { ...(await assistantReadConfig()), signal });
     if (!data || !Array.isArray(data.turns)) throw new Error("没能读取对话，请重试");
     return { sessionId: data.sessionId || sessionId || "", active: data.active, plan: data.plan ?? null, pausedTurnReason: data.pausedTurnReason ?? null, turns: data.turns.map((turn) => ({
         ...turn,
@@ -430,6 +457,14 @@ export async function undoAssistantTurn(turnId: string, canvasId: string): Promi
     } catch (error) {
         return { ok: false, failure: assistantUndoFailure(error) };
     }
+}
+
+export async function undoAssistantSpecialist(turnId: string, taskId: string, canvasId: string, revision: number) {
+    return http.post<SpecialistUndoReceipt>(
+        `/assistant/turns/${encodeURIComponent(turnId)}/specialists/${encodeURIComponent(taskId)}/undo`,
+        { canvasId, revision },
+        await assistantMutationConfig(),
+    );
 }
 
 /** 已撤销的一轮不再开始生成；这是后端给出的唯一判定，界面隐藏按钮只是提示。 */
@@ -558,6 +593,7 @@ export type AssistantSupplementInput = { message: string; attachments?: Assistan
 
 export type AgentChatRequest = {
     agentMode?: "super";
+    nodeHandoff?: "text" | "markdown" | "image" | "video" | "audio";
     goalRevision?: GoalRevision;
     permissionMode?: AssistantPermissionMode;
     signal?: AbortSignal;
@@ -614,9 +650,10 @@ export async function streamAgentChat(
     const body: Record<string, unknown> = { canvasId, message, selectedNodeIds, permissionMode: assistantPermissionMode(request.permissionMode) };
     if (request.agentMode === "super") {
         body.agentMode = "super";
+        if (request.nodeHandoff) body.nodeHandoff = request.nodeHandoff;
         if (request.goalRevision) {
-            const { sourceTurnId, taskIds, editedNode } = request.goalRevision;
-            body.goalRevision = { sourceTurnId, taskIds, ...(editedNode ? { editedNode: { nodeId: editedNode.nodeId, taskId: editedNode.taskId } } : {}) };
+            const { sourceTurnId, taskIds, scope, editedNode } = request.goalRevision;
+            body.goalRevision = { sourceTurnId, taskIds, ...(scope ? { scope } : {}), ...(editedNode ? { editedNode: { nodeId: editedNode.nodeId, taskId: editedNode.taskId } } : {}) };
         }
     }
     if (references.length) body.references = references;
@@ -640,7 +677,9 @@ export async function streamAgentChat(
         try { reason = JSON.parse(text)?.reason || reason; } catch { /* 非 JSON */ }
         if (response.status === 403 && uiSession?.token === token) resetAgentUiSession();
         const message = agentAssistantFailureText(reason);
-        if (response.headers.get("X-Beeftv-Turn-Admission") === "rejected") {
+        // These host-side validations run before the durable model turn is submitted.
+        if (response.headers.get("X-Beeftv-Turn-Admission") === "rejected" ||
+            (response.status === 400 && (reason === "invalid_goal_request" || reason === "invalid_goal_revision"))) {
             throw new AgentChatNotAdmittedError(message);
         }
         throw new Error(message);
@@ -686,7 +725,7 @@ async function readAgentTurnStream(
             return;
         }
         if (payload.type === "session" && typeof payload.sessionId === "string" && payload.sessionId) {
-            handlers.onSession?.(payload.sessionId);
+            handlers.onSession?.(payload.sessionId, typeof payload.turnId === "string" ? payload.turnId : undefined);
             return;
         }
         if (payload.type === "text_delta" && typeof payload.delta === "string") {

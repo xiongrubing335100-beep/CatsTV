@@ -148,6 +148,7 @@ func recordFromModel(row *model.AssistantTurn) (Record, error) {
 
 		DurableNativeSources: row.DurableNativeSources,
 		DurableSessionID:     row.DurableSessionID,
+		HandoffNodeID:        row.HandoffNodeID,
 		PermissionMode:       Mode(row.PermissionMode),
 		TurnID:               row.TurnID,
 		UserID:               row.UserID,
@@ -196,6 +197,7 @@ func recordToModel(rec Record, now time.Time) *model.AssistantTurn {
 
 		DurableNativeSources: rec.DurableNativeSources,
 		DurableSessionID:     rec.DurableSessionID,
+		HandoffNodeID:        rec.HandoffNodeID,
 		PermissionMode:       Mode(rec.PermissionMode),
 		CanvasSnapshotsJSON:  string(snapshotsJSON),
 		TurnID:               rec.TurnID,

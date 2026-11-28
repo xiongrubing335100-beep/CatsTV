@@ -81,6 +81,7 @@ type Change struct {
 // grant extra references.
 type Input struct {
 	PermissionMode  string
+	HandoffNodeID   string
 	SelectedNodeIDs []string
 	AssetIDs        []string
 	CanvasIDs       []string
@@ -104,8 +105,9 @@ type Scope struct {
 // HistoryState supplements pi conversation history with business receipts.
 // Reading it never settles or cancels an active round.
 type HistoryState struct {
+	SpecialistWrites        []SpecialistWrite
 	ContinuationInvalidated bool
-	PermissionMode          string
+	PermissionMode          string `json:"permissionMode"`
 	Change                  *Change
 	Undone                  bool
 	SkillPins               []skills.Pin
@@ -119,6 +121,7 @@ type Record struct {
 
 	DurableNativeSources string
 	DurableSessionID     string
+	HandoffNodeID        string
 	PermissionMode       string
 	CanvasSnapshots      map[string]CanvasSnapshot
 	TurnID               string
@@ -148,6 +151,7 @@ func (r Record) effectiveState() string {
 func (r Record) sameBeginScope(userID, canvasID string, input Input) bool {
 	return r.UserID == userID && r.CanvasID == canvasID &&
 		Mode(r.PermissionMode) == Mode(input.PermissionMode) &&
+		r.HandoffNodeID == input.HandoffNodeID &&
 		equalStringLists(r.SelectedNodeIDs, uniqueSorted(input.SelectedNodeIDs)) &&
 		equalStringLists(r.ReferencedAssetIDs, uniqueSorted(input.AssetIDs)) &&
 		equalStringLists(r.ReferencedCanvasIDs, uniqueSorted(input.CanvasIDs)) &&
