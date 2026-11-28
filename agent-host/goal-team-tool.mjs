@@ -6,7 +6,7 @@ import { createSpecialistArtifacts, goalResultObject, runGoalSpecialist } from '
 import { pendingStoryboardBindings } from './goal-storyboard.mjs';
 import { GOAL_TEAM_LIMITS, GOAL_WORKER_ROLES, goalWorkerError, resolveGoalTeamLimits, runGoalTeam } from './goal-workers.mjs';
 import { isTextGoalNode } from './goal-node-scope.mjs';
-import { locationEvidence, reviewTextDraft, sourceLocationChecks, sourceTextChecks, textOverallCheck, textReviewPaused, textSentences } from './goal-text-review.mjs';
+import { isTextReviewTask, locationEvidence, reviewTextDraft, sourceLocationChecks, sourceTextChecks, textOverallCheck, textTaskReviewPaused, textSentences } from './goal-text-review.mjs';
 
 export const GOAL_TEAM_TOOL = 'goal_team_run';
 export const GOAL_COORDINATOR_PROMPT = `当前处于 Super Agent 目标模式。根据用户最新请求确定实际成果、交付位置、格式、数量和验收条件。用已授权的工具推进到结果。一般目标使用一般工具，分镜和音视频制作规则仅用于相应的制作目标。
@@ -73,9 +73,8 @@ function scopedTextTasks(tasks, kind, userText) {
     if (!task || typeof task !== 'object') return task;
     const { media: _media, role: _role, acceptance, ...rest } = task;
     const { checks } = acceptance ?? {};
-    const explicit = Array.isArray(checks) ? checks.filter(check => check?.instruction && userText.includes(check.instruction)) : [];
     return { ...rest, ...(task === draft ? { deliveryKind: kind } : {}),
-      ...(explicit.length ? { acceptance: { checks: explicit } } : {}),
+      ...(checks === undefined ? {} : { acceptance: { checks } }),
       ...(task === draft && (task.dependsOn === undefined || Array.isArray(task.dependsOn))
         ? { dependsOn: [...new Set([...(task.dependsOn || []), ...prepIds])] } : {}) };
   });
@@ -211,12 +210,13 @@ export function createGoalTeamTool({ entry, getModels, state, update, authorizat
       const goal = previous?.goal || continuationSource?.userText?.trim() || active.userText?.trim();
       if (!goal) throw new Error('请先填写本次协作的目标');
       const textHandoff = isTextGoalNode(active.goalNodeScope);
-      if (textHandoff && textReviewPaused(active.goalTeam)) return teamResult(active.goalTeam);
+      if (textHandoff && active.goalTeam?.tasks.some(textTaskReviewPaused)) return teamResult(active.goalTeam);
       const requestedTasks = editedNode || scopedTask ? [] : textHandoff
         ? scopedTextTasks(args.tasks || [], active.goalNodeScope.kind, active.userText || '') : args.tasks || [];
       const requestedRevisions = editedNode ? [editedNode.taskId] : scopedTask ? (!receipts.length ? [scopedTask] : []) :
         [...new Set([...(args.reviseTaskIds || []), ...(!receipts.length ? active.goalRevision?.taskIds || [] : [])])];
-      const stoppedDrafts = new Set(active.goalTeam?.tasks.filter(task => task.draftRuleReworkStopped).map(task => task.id));
+      const stoppedDrafts = new Set(active.goalTeam?.tasks
+        .filter(task => task.draftRuleReworkStopped || textTaskReviewPaused(task)).map(task => task.id));
       const tasks = requestedTasks.filter(task => !stoppedDrafts.has(task?.id));
       const reviseTaskIds = requestedRevisions.filter(id => !stoppedDrafts.has(id));
       if (active.goalTeam && !tasks.length && !reviseTaskIds.length && (requestedTasks.length || requestedRevisions.length)) {
@@ -299,15 +299,28 @@ export function createGoalTeamTool({ entry, getModels, state, update, authorizat
       const frozenFacts = textHandoff ? sourceLocationChecks(active.userText || '') : [];
       const textSource = textHandoff ? sourceTextChecks(active.userText || '') : { checks: [] };
       const taskFacts = task => task.deliveryKind === active.goalNodeScope?.kind ? frozenFacts : [];
-      const taskChecklist = task => {
-        const required = [textHandoff ? textOverallCheck : generalCheck,
-          ...taskFacts(task).map(({ id, instruction, required }) => ({ id, instruction, required }))];
+      const taskReviewCriteria = task => {
+        const facts = taskFacts(task);
+        const required = [isTextReviewTask(task) ? textOverallCheck : generalCheck,
+          ...facts.map(({ id, instruction, required }) => ({ id, instruction, required }))];
         if (textHandoff && task.deliveryKind === active.goalNodeScope.kind) {
           required.push(...textSource.checks);
           if (plainText.sentenceCount) required.push({ id: 'source-sentences', required: true,
             instruction: `正文为 ${plainText.sentenceCount} 句。`, sentenceCount: plainText.sentenceCount });
         }
-        return [...required, ...(task.acceptance?.checks || []).filter(check => !required.some(item => item.id === check.id))];
+        const custom = task.acceptance?.checks || [];
+        const reserved = new Set([...custom, ...required].map(check => check.id));
+        const builtinIds = new Map();
+        const builtin = required.map(check => {
+          let id = check.id;
+          if (custom.some(item => item.id === id)) {
+            do { id = `host-${id}`; } while (reserved.has(id));
+            reserved.add(id);
+          }
+          builtinIds.set(check.id, id);
+          return id === check.id ? check : { ...check, id };
+        });
+        return { checklist: [...builtin, ...custom], facts: facts.map(fact => ({ ...fact, id: builtinIds.get(fact.id) })) };
       };
       const researchTasks = plainText.exactSourceId ? tasks.filter(task => !task.deliveryKind) : [];
       const exactTask = researchTasks.length === 1 ? researchTasks[0].id : undefined;
@@ -334,7 +347,7 @@ export function createGoalTeamTool({ entry, getModels, state, update, authorizat
         await authorization(entry, active.turnId);
       };
       const ask = ({ model, prompt, phase, task, dependencies, revision, output, draftResult, reviewChecks, signal, maxOutputTokens }) => {
-        const textReview = textHandoff && phase === 'review';
+        const isTextTaskReview = phase === 'review' && isTextReviewTask(task);
         const role = phase === 'review' ? 'reviewer' : task.role;
         const actor = { taskId: task.id, role, revision: task.version, dependencyVersions: task.dependencyVersions };
         const upstreamRefs = dependencies.map(ref => ({ ...ref, revision: task.dependencyVersions[ref.id] }));
@@ -342,7 +355,7 @@ export function createGoalTeamTool({ entry, getModels, state, update, authorizat
         const candidates = specialistTools(actor, artifacts.onReceipt, entry.generation.intentEpoch);
         const briefHasInputs = task.deliveryKind === 'script' && task.acceptance?.storyboard?.shotDurations?.length &&
           !active.selectedNodeIds?.length && !dependencies.length;
-        const allowCanvasRead = !textReview && (task.readCanvas ?? !briefHasInputs);
+        const allowCanvasRead = !isTextTaskReview && (task.readCanvas ?? !briefHasInputs);
         const roleTools = GOAL_WORKER_ROLES[role].tools
           .filter(name => name === 'canvas_get' ? allowCanvasRead : name !== 'canvas_generation_propose' || Boolean(task.media?.nodeId))
           .map(name => candidates.find(tool => tool.name === name)).filter(Boolean);
@@ -367,15 +380,15 @@ export function createGoalTeamTool({ entry, getModels, state, update, authorizat
         const { checks: _checks, ...rules } = task.acceptance ?? {};
         const updates = [...new Set([...currentUpdates(), ...(taskUpdates.get(task.id) || []),
           ...(task.id === scopedTask ? [active.userText, ...(entry.turn.supplements || [])] : [])])].filter(Boolean);
-        const taskContext = textReview ? active.textHandoffReferences :
+        const taskContext = textHandoff && isTextTaskReview ? active.textHandoffReferences :
           !scopedTask || task.id === scopedTask ? [active.textHandoffContext, context].filter(Boolean).join('\n\n') : '';
         const brief = { goal, deliverable: { phase, taskId: task.id, role: task.role, title: task.title,
           instruction: task.instruction, revision: task.version, ...(task.deliveryKind ? { kind: task.deliveryKind } : {}),
           ...(task.media ? { media: task.media } : {}),
           ...(taskContext ? { context: taskContext } : {}), ...(updates.length ? { userUpdates: updates } : {}), ...(revision ? { revisionDraft: revision } : {}),
-          ...(phase === 'review' ? { draft: output, ...(!textReview && draftResult
+          ...(phase === 'review' ? { draft: output, ...((!textHandoff || !isTextTaskReview) && draftResult
             ? { artifactRefs: draftResult.artifactRefs, selfCheck: draftResult.selfCheck } : {}) } : {}) },
-          acceptance: [...(reviewChecks ?? taskChecklist(task)), ...(Object.keys(rules).length ? [{ rules }] : [])],
+          acceptance: [...(reviewChecks ?? taskReviewCriteria(task).checklist), ...(Object.keys(rules).length ? [{ rules }] : [])],
           upstreamRefs, tools: tools.map(tool => tool.name) };
         const identity = [active.turnId, toolCallId, task.id, task.version, phase];
         return runModel(async () => {
@@ -398,12 +411,12 @@ export function createGoalTeamTool({ entry, getModels, state, update, authorizat
           const reviewerRef = entry.reviewerModelRef || ref;
           const reviewer = models.getModel(reviewerRef.provider, reviewerRef.modelId);
           if (!reviewer) return unverifiedReview('配置的质检模型不可用', true);
-          const checklist = taskChecklist(task);
+          const { checklist, facts } = taskReviewCriteria(task);
           const review = (prompt, reviewChecks) => ask({ ...args, model: reviewer, phase: 'review', prompt, reviewChecks });
           const verify = async prompt => parseReview(await review(prompt), checklist);
           try {
-            const verdict = textHandoff
-              ? await reviewTextDraft({ checklist, output, facts: taskFacts(task), feedbackLimit: limits.feedbackChars, ask: review })
+            const verdict = isTextReviewTask(task)
+              ? await reviewTextDraft({ checklist, output, facts, feedbackLimit: limits.feedbackChars, ask: review })
               : await verify(reviewerPrompt) || await verify(reviewRepairPrompt) ||
                 unverifiedReview('独立审核两次返回的结论格式均无效，当前稿未获通过', false);
             if (verdict.approved && editedNode?.taskId === task.id && (await readEditedDraft(signal)) !== output) {

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { isTextGoalNode } from './goal-node-scope.mjs';
 
 export const GOAL_DELIVERY_TOOL = 'goal_delivery_bind';
@@ -99,6 +100,40 @@ export function verifyDelivery(task, node, kind) {
     Object.entries(row).every(([key, value]) => JSON.stringify(saved[index][key]) === JSON.stringify(value)));
 }
 
+const textHash = content => createHash('sha256').update(content, 'utf8').digest('hex');
+
+export function scopedTextHash(canvas, scope) {
+  const node = canvas?.nodes?.find(candidate => candidate.id === scope.nodeId);
+  if (node?.type !== scope.kind) return undefined;
+  const content = node.metadata?.content ?? '';
+  return typeof content === 'string' ? textHash(content) : undefined;
+}
+
+function approvedScopedDraft(task, kind) {
+  return task.deliveryKind === kind && approvedGoalTask(task) && task.reviewHistory.at(-1)?.source === 'reviewer';
+}
+
+export async function guardScopedGoalTextWrite(active, scope, args, readCanvas) {
+  const tasks = active?.goalTeam?.tasks;
+  if (!tasks?.length) return;
+  const approved = tasks.find(task => approvedScopedDraft(task, scope.kind) && task.output === args.patch.content);
+  if (!approved) throw new Error('请先通过独立审稿，再把放行稿原样写入原卡。');
+
+  const canvas = await readCanvas();
+  const currentHash = scopedTextHash(canvas, scope);
+  if (!currentHash || !Number.isSafeInteger(canvas.revision)) throw new Error('无法核对原卡正文，已暂停写回。');
+  const alreadySaved = currentHash === textHash(approved.output);
+  if (!alreadySaved && canvas.revision !== active.revisionBefore && currentHash !== active.textHandoffBaseHash) {
+    throw new Error('原卡正文在本轮审稿期间已被手动修改，请先确认是否覆盖再写入。');
+  }
+  // Go checks the snapshot revision at commit. Replaying an already-saved
+  // write may reuse an older revision, but a future revision can never match.
+  if (!Number.isSafeInteger(args.expectedRevision) || args.expectedRevision > canvas.revision ||
+      (!alreadySaved && args.expectedRevision !== canvas.revision)) {
+    throw new Error('画布版本已变化，请重新读取原卡后再写入。');
+  }
+}
+
 export async function deliverScopedGoalText({ active, readCanvas, write, bind, signal }) {
   const scope = active?.goalNodeScope;
   const team = active?.goalTeam;
@@ -106,7 +141,7 @@ export async function deliverScopedGoalText({ active, readCanvas, write, bind, s
   const drafts = team.tasks.filter(task => task.deliveryKind === scope.kind);
   if (drafts.length !== 1) return false;
   const [draft] = drafts;
-  if (!approvedGoalTask(draft) || draft.reviewHistory.at(-1)?.source !== 'reviewer') return false;
+  if (!approvedScopedDraft(draft, scope.kind)) return false;
   const refs = goalTaskBindings(team, draft);
   if (refs.length) return refs.some(ref => ref.nodeId === scope.nodeId && ref.revision === draft.version);
   const canvas = await readCanvas();

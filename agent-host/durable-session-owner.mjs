@@ -166,6 +166,7 @@ export function createDurableSessionStore({
         const materials = buildTextHandoffMaterials(canvas, textHandoff.nodeId, textHandoff.explicitIds);
         entry.turn.textHandoffContext = materials.context;
         entry.turn.textHandoffReferences = materials.references;
+        textHandoff.captureSnapshot(canvas);
       }
       const digest = buildStudioDigest(canvas, { selectedNodeIds });
       entry.turn.studioReadAvailable = true;

@@ -12,6 +12,8 @@ import { modelFixture } from './test-support/durable-model-switch-probe.mjs';
 const propose = { id: 'propose', name: 'canvas_generation_propose', args: { nodeIds: ['shot'], kind: 'image' } };
 const configure = { id: 'configure', name: 'canvas_node_configure', args: { nodeId: 'shot', kind: 'image', patch: { size: '9:16' }, expectedRevision: 1 } };
 const input = { turnId: 'proposal-turn', requestId: 'proposal-request', revisionBefore: 1, content: 'Prepare the next batch for confirmation.' };
+const acceptedText = brief => JSON.stringify({ checks: brief.acceptance.filter(({ id }) => id)
+  .map(({ id }) => ({ id, status: 'pass', evidence: brief.deliverable.draft })) });
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 
 // Real official provider adapter, Durable SQLite/scheduler and operation bridge.
@@ -19,8 +21,8 @@ const deferred = () => { let resolve; const promise = new Promise(done => { reso
 async function fixture(t, { calls = [propose], reject = false, isError = false, beforeProposal, completeTurn, onRequest, mixedGoal = false,
   linkedStoryboard = false } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'beeftv-proposal-yield-'));
-  const state = { posts: [], issued: 0, revision: 1, completions: [], models: [] };
   const draftNode = { id: 'draft', type: 'text', metadata: { content: '' } };
+  const state = { posts: [], issued: 0, revision: 1, completions: [], models: [], draftNode };
   let storyboard;
   const server = createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
@@ -44,6 +46,10 @@ async function fixture(t, { calls = [propose], reject = false, isError = false, 
         source: { canvasId: 'canvas', canvasRevision: state.revision, modelConfigRevision: 1 } } } })); return;
     }
     if (mixedGoal && req.url === '/ops/canvas.node.update') {
+      if (body.params.expectedRevision !== state.revision) {
+        res.writeHead(409).end(JSON.stringify({ code: 409, reason: 'revision_conflict' }));
+        return;
+      }
       draftNode.metadata.content = body.params.patch.content;
       res.end(JSON.stringify({ code: 0, data: { result: { canvasId: 'canvas', revision: ++state.revision, nodeId: 'draft', node: draftNode } } }));
       return;
@@ -186,7 +192,7 @@ test('a specialist proposal leaves the coordinator able to save and bind the acc
     }).find(item => item?.deliverable?.phase);
     const repliedTo = id => body.messages.some(message => message.role === 'tool' && message.tool_call_id === id);
     if (brief) {
-      if (brief.deliverable.phase === 'review') return { reply: '{"pass":true,"reasons":[],"unchecked":[]}' };
+      if (brief.deliverable.phase === 'review') return { reply: acceptedText(brief) };
       const imageTask = brief.deliverable.media?.nodeId === 'shot';
       if (imageTask && !repliedTo(propose.id)) return { toolCalls: [propose] };
       return { reply: JSON.stringify({ output: imageTask ? '生成单待确认。' : output, artifactRefs: [], selfCheck: [] }) };
@@ -257,7 +263,7 @@ test('an approved deliverable gets one recovery prompt if the model yields witho
     const brief = body.messages.filter(message => message.role === 'user').map(message => {
       try { return JSON.parse(message.content); } catch { return null; }
     }).find(item => item?.deliverable?.phase);
-    if (brief) return { reply: brief.deliverable.phase === 'review' ? '{"pass":true,"reasons":[],"unchecked":[]}' :
+    if (brief) return { reply: brief.deliverable.phase === 'review' ? acceptedText(brief) :
       JSON.stringify({ output, artifactRefs: [], selfCheck: [] }) };
     const repliedTo = id => body.messages.some(message => message.role === 'tool' && message.tool_call_id === id);
     if (!repliedTo('team')) return { toolCalls: [{ id: 'team', name: 'goal_team_run', args: { tasks } }] };
@@ -379,3 +385,62 @@ test('proposal listed before plan_update in the same response still ends the tur
   const record = await store.wait(entry, await store.submit(entry, input));
   assert.equal(f.state.models.length, 1); assert.equal(record.proposals.length, 1); assert.deepEqual(record.plan.items, plan.items);
 });
+
+for (const changesOriginal of [true, false]) {
+  const title = changesOriginal ? 'a text handoff cannot overwrite a user edit at the newest revision' :
+    'a markdown handoff can finish after an unrelated canvas edit when the original body still matches';
+  test(title, { timeout: 30000 }, async t => {
+    const output = '雾散了，船开了。';
+    const kind = changesOriginal ? 'text' : 'markdown';
+    const manual = '用户在审稿期间写的新正文。';
+    let attempted = false;
+    const f = await fixture(t, { mixedGoal: true, onRequest(body) {
+      const brief = body.messages.filter(message => message.role === 'user').map(message => {
+        try { return JSON.parse(message.content); } catch { return null; }
+      }).find(item => item?.deliverable?.phase);
+      if (brief?.deliverable.phase === 'work') return { reply: JSON.stringify({ output, artifactRefs: [], selfCheck: [] }) };
+      if (brief?.deliverable.phase === 'review') {
+        if (changesOriginal) f.state.draftNode.metadata.content = manual;
+        f.state.revision = 2;
+        return { reply: acceptedText(brief) };
+      }
+      const repliedTo = id => body.messages.some(message => message.role === 'tool' && message.tool_call_id === id);
+      if (!repliedTo('draft-team')) return { toolCalls: [{ id: 'draft-team', name: 'goal_team_run',
+        args: { tasks: [{ id: 'copy', instruction: '写卡片正文', deliveryKind: kind }] } }] };
+      if (!repliedTo('late-write')) {
+        attempted = true;
+        return { toolCalls: [{ id: 'late-write', name: 'canvas_node_update',
+          args: { nodeId: 'draft', expectedRevision: f.state.revision, patch: { content: output } } }] };
+      }
+      if (changesOriginal) return { reply: '原卡在审稿期间有变更。' };
+      if (!repliedTo('bind-draft')) return { toolCalls: [{ id: 'bind-draft', name: 'goal_delivery_bind',
+        args: { deliveries: [{ taskId: 'copy', nodeId: 'draft', kind, revision: 1 }] } }] };
+      return { reply: output };
+    } });
+    f.state.draftNode.type = kind;
+    if (changesOriginal) f.state.draftNode.metadata.content = '本轮准入时的原卡正文。';
+    const { store } = f.current;
+    const entry = await store.createSession('canvas');
+    const userText = '写这张原卡并请独立审稿。';
+    const record = await store.wait(entry, await store.submit(entry, {
+      ...input, userText, content: userText, agentMode: 'super', nodeHandoff: kind, selectedNodeIds: ['draft'],
+    }));
+    assert.equal(attempted, true, 'the main assistant really attempted the fallback after review');
+    assert.equal(record.goalTeam.tasks[0].reviewHistory.at(-1).approved, true);
+    const writeAttempt = record.toolCalls.find(call => call.tool === 'canvas.node.update');
+    assert.equal(writeAttempt?.args.expectedRevision, 2);
+
+    if (changesOriginal) {
+      assert.equal(f.state.draftNode.metadata.content, manual);
+      assert.equal(f.state.revision, 2);
+      assert.deepEqual(f.state.posts.map(post => post.url), [], 'neither automatic nor fallback write reached the canvas');
+      assert.match(writeAttempt?.error, /原卡正文.*手动修改/u);
+      assert.equal(record.goalTeam.tasks[0].deliveryRef, undefined);
+    } else {
+      assert.equal(f.state.draftNode.metadata.content, output);
+      assert.equal(f.state.revision, 3);
+      assert.deepEqual(f.state.posts.map(post => post.url), ['/ops/canvas.node.update']);
+      assert.deepEqual(record.goalTeam.tasks[0].deliveryRef, { nodeId: 'draft', kind, revision: 1 });
+    }
+  });
+}

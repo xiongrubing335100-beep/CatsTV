@@ -25,9 +25,10 @@ const specialistToolNames = {
 function specialist(brief, model, messages, tools) {
   const { deliverable: task, upstreamRefs: dependencies } = brief;
   const { taskId: id, revision: version, draft: output, phase, role, instruction } = task;
+  const textReview = phase === 'review' && !task.media && task.kind !== 'script';
   const names = tools?.map(tool => tool.function.name) || [];
   const allowed = specialistToolNames[phase === 'review' ? 'reviewer' : role]
-    .filter(name => !(phase === 'review' && id === 'handoff-copy') &&
+    .filter(name => !textReview &&
       (name !== 'canvas_generation_propose' || Boolean(task.media?.nodeId)));
   if (JSON.stringify(Object.keys(brief).sort()) !== JSON.stringify(['acceptance', 'deliverable', 'goal', 'tools', 'upstreamRefs']) ||
       JSON.stringify(names) !== JSON.stringify(allowed) || JSON.stringify(brief.tools) !== JSON.stringify(allowed) ||
@@ -39,14 +40,13 @@ function specialist(brief, model, messages, tools) {
   const cue = Number(sound.match(/全片\s*(\d+(?:\.\d+)?)/)?.[1] ?? 7.5);
   if (phase === 'review') {
     if (model !== 'synthetic-review') throw Error('request used the wrong reviewer model');
-    if (id === 'handoff-copy') return answer(JSON.stringify({ checks: brief.acceptance.filter(item => item.id)
-      .map(({ id }) => ({ id, status: 'pass', evidence: output })) }));
     if (id === 'shots' && version === 1) throw Error('a rule-rejected draft reached the model reviewer');
     if (role === 'layout' && task.artifactRefs?.length !== 1) throw Error('layout review did not receive its own write artifact');
     const pass = id !== 'shots' || output.includes('镜内 ' + (cue - 5) + ' 秒');
-    const unchecked = id === 'look' ? [{ id: 'palette', reason: '未提供参考图。' }] : [];
+    if (textReview) return answer(JSON.stringify({ checks: brief.acceptance.filter(item => item.id).map(({ id }) => id === 'palette'
+      ? { id, status: 'unchecked', evidence: '未提供参考图。' } : { id, status: 'pass', evidence: output }) }));
     return answer(JSON.stringify({ pass, reasons: [pass ? '原稿与当前约束、上游版本一致。' :
-      '镜二从第 5 秒开始。全片首响减去镜头起点，修正镜内时码。'], unchecked }));
+      '镜二从第 5 秒开始。全片首响减去镜头起点，修正镜内时码。'], unchecked: [] }));
   }
   if (model !== 'synthetic') throw Error('request used the wrong specialist model');
   if (id === 'handoff-copy') return delivered('雾灯亮着，等晚归的人。');

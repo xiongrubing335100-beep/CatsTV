@@ -317,8 +317,8 @@ func TestSuperAgentDeliversReviewedWorkToCanvas(t *testing.T) {
 			firstReviews++
 		}
 	}
-	if firstReviews != 4 {
-		t.Fatalf("wanted exactly four first-turn model reviews, got %d", firstReviews)
+	if firstReviews != 6 {
+		t.Fatalf("wanted six first-turn model reviews including two same-draft palette checks, got %d", firstReviews)
 	}
 	row := claimGoalMediaContinuation(t, env, history["sessionId"].(string), thirdTurn.TurnID)
 	if err := AssistantContinuationSubmitter(env.service, env.assistantHost)(ctx, *row); err != nil {

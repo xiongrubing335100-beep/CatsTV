@@ -162,3 +162,14 @@ test('an unapproved or stale screenplay cannot be materialized', async () => {
   await assert.rejects(accepted.save('second'), /只能读取/);
   assert.equal(accepted.writes.length, 0);
 });
+
+test('a text write cannot use a future revision even when the original already shows the approved draft', async () => {
+  const scope = { nodeId: 'original', kind: 'markdown' };
+  const revision = 8;
+  const active = { revisionBefore: revision, goalTeam: { tasks: [
+    { ...task('draft'), deliveryKind: 'markdown', reviewHistory: [{ version: 1, approved: true, source: 'reviewer' }] },
+  ] } };
+  const readCanvas = async () => ({ revision, nodes: [node('original', 'markdown', text)] });
+  const args = { expectedRevision: revision + 1, patch: { content: text } };
+  await assert.rejects(delivery.guardScopedGoalTextWrite(active, scope, args, readCanvas), /画布版本已变化/u);
+});

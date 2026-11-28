@@ -6,6 +6,7 @@ import { skillsToLoad } from './skill-resource.mjs';
 import { publicPlan } from './plan.mjs';
 import { prependStudioChanges, supplementContent } from './durable-extensions.mjs';
 import { goalRevisionSource, validGoalRevision } from './goal-team-tool.mjs';
+import { scopedTextHash } from './goal-delivery.mjs';
 import { bindGoalNode, goalNodeDirection, isTextGoalNode } from './goal-node-scope.mjs';
 import { isTerminalSubmissionStatus, rollbackSupplementsInDoc } from './durable-detached-reconciler.mjs';
 import {
@@ -183,6 +184,7 @@ export function createDurableTurnAdmission({
         if (nodeScope) admittedInput.goalNodeScope = nodeScope;
         else delete admittedInput.goalNodeScope;
         // These fields are produced exclusively by the running host.
+        delete admittedInput.textHandoffBaseHash;
         delete admittedInput.goalTeam;
         delete admittedInput.goalReviewRound;
         delete admittedInput.goalDeliveryRecoveryRound;
@@ -227,6 +229,13 @@ export function createDurableTurnAdmission({
           const textHandoff = isTextGoalNode(scope) ? {
             nodeId: scope.nodeId,
             explicitIds: Array.from((admittedInput.userText || '').matchAll(/@\[node:([^\]\n]+)\]/g), match => match[1]),
+            captureSnapshot(canvas) {
+              const hash = scopedTextHash(canvas, scope);
+              if (!hash || !Number.isSafeInteger(canvas.revision)) return;
+              admittedInput.textHandoffBaseHash = hash;
+              admittedInput.revisionBefore = canvas.revision;
+              entry.turn.revisionBefore = canvas.revision;
+            },
           } : undefined;
           delete entry.turn.textHandoffContext;
           delete entry.turn.textHandoffReferences;

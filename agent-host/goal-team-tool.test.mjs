@@ -9,10 +9,12 @@ const tasks = [
   { id: 'shots', role: 'director', instruction: '把前提拆成分镜', dependsOn: ['story'] },
 ];
 const verdict = (pass = true, reason = '符合要求', unchecked = []) => JSON.stringify({ pass, reasons: [reason], unchecked });
-const textVerdict = ({ checklist, output }) => JSON.stringify({ checks: checklist.filter(item => item.id)
-  .map(({ id }) => ({ id, status: 'pass', evidence: output })) });
+const textVerdict = ({ checklist, output }, decide = () => ({})) => JSON.stringify({ checks: checklist.filter(item => item.id)
+  .map(({ id }) => ({ id, status: 'pass', evidence: output, ...decide(id) })) });
+const accepted = request => request.kind === 'review' && !request.task.media && request.task.kind !== 'script'
+  ? textVerdict(request) : verdict();
 
-function fixture(mode, review = verdict.bind(null, true, '符合要求', []), nodes = [], onWork) {
+function fixture(mode, review = accepted, nodes = [], onWork) {
   const active = { agentMode: mode, turnId: 'turn', userText: '创作一段悬疑短片',
     modelRef: { provider: 'test', modelId: 'current' } };
   const doc = { active, turns: [] };
@@ -57,7 +59,7 @@ test('专员使用本轮模型和有限上下文，同轮再次调用复用真�
   for (const call of f.calls) {
     assert.deepEqual(call.context.messages.map(message => message.role), ['system', 'user']);
     assert.deepEqual(Object.keys(call.brief).sort(), ['acceptance', 'deliverable', 'goal', 'tools', 'upstreamRefs']);
-    assert.deepEqual(call.tools.map(tool => tool.name), ['canvas_get']);
+    assert.deepEqual(call.tools.map(tool => tool.name), call.request.kind === 'review' ? [] : ['canvas_get']);
     assert.equal(call.model.id, 'current');
     assert.equal(call.options.maxTokens, 500);
     assert.equal(call.options.maxRetries, 0);
@@ -254,14 +256,14 @@ test('留两句 is enforced before writing back and is independently reviewed', 
   assert.ok(review.request.checklist.some(({ id, instruction }) => id === 'source-sentences' && instruction === '正文为 2 句。'));
 });
 
-test('scoped reviews retain original scene cues and reject planner-invented restrictions', async () => {
+test('scoped reviews retain original scene cues and keep planner checks for individual review', async () => {
   const f = fixture('super', textVerdict);
   f.active.goalNodeScope = { nodeId: 'target', kind: 'text' };
   f.active.userText = '画面里有雾灯和潮声，归人还没出现。语气克制。把成稿写回当前文字卡。';
   await f.execute('source-cues', { tasks: [{ id: 'draft', title: '写旁白', instruction: '写旁白',
-    acceptance: { maxChars: 1, checks: [{ id: 'stay-quiet', instruction: '语气克制' }, { id: 'no-waves', instruction: '不能提到潮声' }] } }] });
+    acceptance: { maxChars: 1, checks: [{ id: 'stay-quiet', instruction: '语气克制' }, { id: 'night-tone', instruction: '用内敛的语气呈现夜景' }] } }] });
   const brief = f.calls.find(call => call.request.kind === 'review').brief;
-  assert.deepEqual(brief.acceptance.map(item => item.id), ['requirements', 'source-scene-1', 'source-scene-2', 'stay-quiet']);
+  assert.deepEqual(brief.acceptance.map(item => item.id), ['requirements', 'source-scene-1', 'source-scene-2', 'stay-quiet', 'night-tone']);
   assert.equal(f.active.goalTeam.tasks[0].deliveryKind, 'text');
   assert.equal(f.active.goalTeam.tasks[0].status, 'completed');
 });
@@ -330,7 +332,7 @@ test('Pi executes only role tools and hands downstream only verified artifacts, 
   assert.deepEqual(f.calls[0].tools.map(tool => tool.name), ['canvas_get', 'canvas_node_move', 'canvas_nodes_align']);
   assert.deepEqual(f.calls.find(call => call.request.task.id === 'shots').brief.upstreamRefs[0].artifactRefs, [{ kind: 'node', id: 'moved' }]);
   assert.ok(f.calls.every(call => !JSON.stringify(call.context).includes('MAIN_HISTORY_ONLY')));
-  assert.ok(f.calls.filter(call => call.request.kind === 'review').every(call => call.tools.length === 1 && call.tools[0].name === 'canvas_get'));
+  assert.ok(f.calls.filter(call => call.request.kind === 'review').every(call => call.tools.length === 0));
 });
 
 test('forbidden calls consume the goal tool budget before further tools can run', async () => {
@@ -346,28 +348,30 @@ test('forbidden calls consume the goal tool budget before further tools can run'
 
 test('独立审核可退回作者；无有效 JSON 的审核不放行下游', async () => {
   const feedback = '补上故事结尾';
-  const f = fixture('super', r => verdict(r.task.id !== 'story' || r.task.version > 1, feedback));
+  const f = fixture('super', request => textVerdict(request, () => request.task.id === 'story' && request.task.version === 1
+    ? { status: 'fail', reason: feedback } : {}));
   await f.execute();
   const story = f.calls.filter(c => c.request.task.id === 'story');
   assert.deepEqual(story.map(c => c.request.kind), ['work', 'review', 'work', 'review']);
-  assert.equal(story[2].request.revision.feedback, feedback);
+  assert.match(story[2].request.revision.feedback, /补上故事结尾.*story 的交付物/u);
   assert.deepEqual(f.active.goalTeam.tasks[0].reviewHistory.map(x => x.approved), [false, true]);
   const broken = fixture('super', () => '这稿非常好');
   await broken.execute();
   assert.equal(broken.active.goalTeam.status, 'failed');
   assert.deepEqual(broken.active.goalTeam.tasks.map(t => t.status), ['failed', 'blocked']);
-  assert.deepEqual(broken.active.goalTeam.tasks[0].reviewHistory.map(review => [review.version, review.approved]), [[1, false], [2, false], [3, false]]);
+  assert.deepEqual(broken.active.goalTeam.tasks[0].reviewHistory.map(review => [review.version, review.approved]), [[1, false]]);
   assert.ok(!broken.active.goalTeam.tasks[0].output);
 });
 
 test('质检接受带代码围栏或前后说明的 JSON，保留意见内的引号和花括号', async () => {
   const feedback = '第三镜满足「保留 {原文}」和 "潮铃" 的要求';
-  const response = verdict(true, feedback);
+  const response = request => textVerdict(request, () => ({ evidence: feedback }));
   const f = fixture('super', query => query.task.id === 'story'
-    ? '```json\n' + response + '\n```' : '说明 {请看结论}。验收如下：\n' + response + '\n以上。');
+    ? '```json\n' + response(query) + '\n```' : '说明 {请看结论}。验收如下：\n' + response(query) + '\n以上。',
+  [], () => JSON.stringify({ output: feedback, artifactRefs: [], selfCheck: [] }));
   await f.execute();
   assert.deepEqual(f.active.goalTeam.tasks.map(t => [t.status, t.reviewHistory[0].feedback]),
-    [['completed', feedback], ['completed', feedback]]);
+    [['completed', `通过 · 总体要求 · ${feedback}`], ['completed', `通过 · 总体要求 · ${feedback}`]]);
   assert.equal(f.calls.length, 4);
 });
 
@@ -417,26 +421,28 @@ test('同一种分镜格式错误连续出现时停下，同一回合重新派�
 test('质检格式无效时复核同一稿一次，成功后才交给下游', async () => {
   let reviews = 0;
   const f = fixture('super', query => query.task.id === 'story' && ++reviews === 1
-    ? '{"pass":"true"}' : verdict());
+    ? '{"pass":"true"}' : textVerdict(query));
   await f.execute();
   const calls = f.calls.map(({ request }) => [request.kind, request.task.id, request.task.version]);
   assert.deepEqual(calls, [['work', 'story', 1], ['review', 'story', 1], ['review', 'story', 1], ['work', 'shots', 1], ['review', 'shots', 1]]);
   assert.equal(f.active.goalTeam.tasks[0].reviewHistory.length, 1);
 });
 
-test('两次格式错误只退回当前稿一次，下游随后使用已审核的第二稿', async () => {
-  const f = fixture('super', query => query.task.id === 'story' && query.task.version === 1
-    ? '生成了说明，缺少质检结论' : verdict());
+test('两次格式错误后仍核对首稿，下游仅在第三次审稿通过后开始', async () => {
+  let reviews = 0;
+  const f = fixture('super', query => query.task.id === 'story' && ++reviews <= 2
+    ? '生成了说明，缺少质检结论' : textVerdict(query));
   await f.execute();
-  assert.deepEqual(f.active.goalTeam.tasks[0].reviewHistory.map(review => [review.version, review.approved]), [[1, false], [2, true]]);
-  assert.equal(f.calls.filter(({ request }) => request.kind === 'review' && request.task.id === 'story' && request.task.version === 1).length, 2);
-  assert.equal(f.active.goalTeam.tasks[1].dependencyVersions.story, 2);
+  assert.deepEqual(f.active.goalTeam.tasks[0].reviewHistory.map(review => [review.version, review.approved]), [[1, true]]);
+  assert.equal(f.calls.filter(({ request }) => request.kind === 'review' && request.task.id === 'story' && request.task.version === 1).length, 3);
+  assert.equal(f.active.goalTeam.tasks[1].dependencyVersions.story, 1);
 });
 
 test('必验项未核实暂缓交付，可选项未核实则保留证据并交给下游', async () => {
   for (const required of [true, false]) {
     const unchecked = [{ id: 'reference', reason: '未提供参考素材' }];
-    const f = fixture('super', query => query.task.id === 'story' ? verdict(true, '已审阅正文', unchecked) : verdict());
+    const f = fixture('super', query => textVerdict(query, id => id === 'reference'
+      ? { status: 'unchecked', evidence: unchecked[0].reason } : {}));
     f.entry.reviewerModelRef = { provider: 'test', modelId: 'review-only' };
     const check = { id: 'reference', instruction: '与参考素材核对', required };
     await f.execute('checklist', { tasks: [{ ...tasks[0], acceptance: { checks: [check] } }, tasks[1]] });
@@ -449,7 +455,9 @@ test('必验项未核实暂缓交付，可选项未核实则保留证据并交�
     assert.equal(story.reviewHistory[0].approved, !required);
     assert.ok(f.calls[1].request.checklist[0].required);
     assert.deepEqual(f.calls[1].request.checklist[1], check);
-    assert.deepEqual(f.calls.map(call => call.model.id), required ? ['current', 'review-only'] : ['current', 'review-only', 'current', 'review-only']);
+    const storyCalls = f.calls.filter(({ request }) => request.task.id === 'story');
+    assert.deepEqual(storyCalls.map(call => call.model.id), ['current', 'review-only', 'review-only', 'review-only']);
+    assert.deepEqual(f.calls.slice(storyCalls.length).map(call => call.model.id), required ? [] : ['current', 'review-only']);
   }
 });
 
@@ -549,7 +557,7 @@ test('已绑定的手工稿由宿主读取并直接自检，随机节点不能�
 });
 
 for (const [scenario, review] of [
-  ['质检退回', () => verdict(false, '补上结尾')],
+  ['质检退回', request => textVerdict(request, () => ({ status: 'fail', reason: '补上结尾' }))],
   ['质检请求中断', () => { throw new Error('scripted interruption'); }],
 ]) {
   test(`手工稿${scenario}后停在本轮，用户再次保存后可复检同一个节点`, async () => {
@@ -604,9 +612,9 @@ test('an edit made during review defers binding and downstream model calls until
   first.goalTeam.tasks[0].deliveryRef = { nodeId: 'node-a', kind: 'text', revision: 1 };
   const edit = { taskId: 'story', nodeId: 'node-a' };
   const node = { id: edit.nodeId, type: 'text', metadata: { content: '第一次保存' } };
-  const next = fixture('super', () => {
+  const next = fixture('super', request => {
     node.metadata.content = '第二次保存';
-    return verdict();
+    return textVerdict(request);
   }, [node]);
   next.doc.turns.push(first);
   next.active.goalRevision = { sourceTurnId: first.turnId, taskIds: [edit.taskId], editedNode: edit };
@@ -726,4 +734,64 @@ test('a task conversation reuses its own instructions without forwarding them to
   await third.execute('repeat-scope', {});
   assert.ok(third.calls.filter(c => c.request.task.id === 'story').every(c => c.request.userUpdates.includes(first.active.userText) &&
     c.request.userUpdates.includes(third.active.userText) && !c.request.userUpdates.includes(second.active.userText)));
+});
+
+for (const kind of ['text', 'markdown', undefined]) {
+  test(`main chat ${kind ?? 'untyped text'} supplements malformed reviews on the same draft`, async () => {
+    let reviewCount = 0;
+    const f = fixture('super', request => {
+      if (++reviewCount === 1) return '审稿输出格式不对';
+      if (reviewCount === 2) return '{"checks":false}';
+      return JSON.stringify({ checks: request.checklist.map(({ id }) => ({ id, status: 'pass', evidence: '旧卡上才有这句话。' })) });
+    });
+    await f.execute('main-text-review', { tasks: [{ id: 'copy', instruction: '写一条公告', readCanvas: true, deliveryKind: kind }] });
+    await f.execute('retry-unverified-draft', { reviseTaskIds: ['copy'] });
+    const work = f.calls.filter(({ request }) => request.kind === 'work');
+    const reviews = f.calls.filter(({ request }) => request.kind === 'review');
+    assert.deepEqual(work.map(({ request }) => request.task.version), [1]);
+    assert.deepEqual(reviews.map(({ request, tools }) => [request.task.version, request.output, tools.map(tool => tool.name)]),
+      Array.from({ length: 3 }, () => [1, 'copy 的交付物', []]));
+    const [task] = f.active.goalTeam.tasks;
+    assert.equal(task.status, 'failed');
+    assert.equal(task.version, 1);
+    assert.equal(task.reviewHistory.at(-1).verification, 'unchecked');
+  });
+}
+
+test('scoped text review retains a paraphrased coordinator check', async () => {
+  const f = fixture('super', textVerdict);
+  f.active.goalNodeScope = { nodeId: 'original', kind: 'text' };
+  f.active.userText = '写一句公告，让读者知道活动在周六早上。';
+  const check = { id: 'source-sentences', instruction: '明确写出周六上午举办活动。', required: true };
+  await f.execute('paraphrased-check', { tasks: [{ id: 'copy', instruction: '写活动公告', deliveryKind: 'text', acceptance: { checks: [check] } }] });
+  const reviewer = f.calls.find(({ request }) => request.kind === 'review');
+  assert.ok(reviewer.request.checklist.some(item => item.id === check.id && item.instruction === check.instruction && item.required));
+  assert.equal(new Set(reviewer.request.checklist.map(item => item.id)).size, 3);
+});
+
+test('an optional text finding is kept without returning the accepted draft to the writer', async () => {
+  const f = fixture('super', ({ checklist, output }) => JSON.stringify({ checks: checklist.filter(item => item.id)
+    .map(({ id }) => ({ id, status: id === 'rhyme' ? 'fail' : 'pass', evidence: output,
+      ...(id === 'rhyme' ? { reason: '该句无韵脚。' } : {}) })) }));
+  f.active.goalNodeScope = { nodeId: 'original', kind: 'text' };
+  const check = { id: 'rhyme', instruction: '有余力时押韵', required: false };
+  f.active.userText = `写成一句。${check.instruction}。`;
+  await f.execute('optional-check', { tasks: [{ id: 'copy', instruction: '写活动公告', deliveryKind: 'text', acceptance: { checks: [check] } }] });
+  const [task] = f.active.goalTeam.tasks;
+  assert.equal(task.status, 'completed');
+  assert.equal(task.version, 1);
+  assert.equal(task.reviewHistory.at(-1).approved, true);
+  assert.doesNotMatch(task.reviewHistory.at(-1).feedback, /退回/u);
+  assert.match(task.reviewHistory.at(-1).feedback, /可选未满足.*该句无韵脚/u);
+});
+
+test('a request to omit a quoted phrase does not turn the phrase into a mandatory inclusion', async () => {
+  const f = fixture('super');
+  f.active.goalNodeScope = { nodeId: 'original', kind: 'text' };
+  f.active.userText = '写一句公告，不要包含「永远免费」。';
+  await f.execute('omit-quoted-phrase', { tasks: [{ id: 'copy', instruction: '写一句公告', deliveryKind: 'text' }] });
+  const [draft] = f.active.goalTeam.tasks;
+  assert.equal(draft.status, 'completed');
+  assert.equal(draft.version, 1);
+  assert.ok(f.calls.find(({ request }) => request.kind === 'review').request.checklist.every(({ id }) => id !== 'source-phrase'));
 });
