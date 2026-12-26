@@ -3,6 +3,8 @@ import { Alert, App, Button, Input, Popconfirm, Segmented, Tag, Tooltip } from "
 import { ReferenceMediaTransportFields } from "./reference-media-transport-fields";
 import { ChevronRight, FlaskConical, Search, Settings2 } from "lucide-react";
 
+import { ASSISTANT_MODEL_PROTOCOLS } from "@/lib/assistant-model";
+import { ModelCapabilityChecks } from "./model-capability-checks";
 import { ModelEditorModal } from "@/components/model-editor-modal";
 import { ModelProtocolBrowser } from "@/components/model-protocol-browser";
 import { builtinPresetForProtocol } from "@/lib/builtin-service-presets";
@@ -93,7 +95,7 @@ export function ChannelModelSettings({
         };
     };
 
-    const updateProfile = (model: string, patch: Partial<ModelProfile>, syncSameCapabilityUnconfigured = false) => {
+    const updateProfile = (model: string, patch: Partial<ModelProfile>) => {
         const liveChannel = channelRef.current;
         const current = liveChannel.modelProfiles?.find((item) => item.model === model) || buildDefaultProfile(model);
         const nextProfile = { ...current, ...patch, model };
@@ -103,21 +105,6 @@ export function ChannelModelSettings({
         if ("protocol" in patch) nextProfile.authType = authType;
         const byModel = new Map((liveChannel.modelProfiles || []).map((item) => [item.model, item]));
         byModel.set(model, nextProfile);
-        if (syncSameCapabilityUnconfigured && nextProfile.protocol && nextProfile.capability) {
-            for (const rawModel of liveChannel.models) {
-                const sibling = modelOptionName(rawModel);
-                if (sibling === model) continue;
-                const existing = byModel.get(sibling) || buildDefaultProfile(sibling);
-                if (existing.capability === nextProfile.capability && !existing.protocol) {
-                    byModel.set(sibling, {
-                        ...existing,
-                        protocol: nextProfile.protocol,
-                        authType,
-                        ...capabilityForAssignedProtocol(existing, nextProfile.protocol, availableProtocols, { keepNonMediaExisting: true }),
-                    });
-                }
-            }
-        }
         const next = [...byModel.values()].filter((item) => liveChannel.models.includes(item.model));
         channelRef.current = { ...liveChannel, modelProfiles: next };
         onChange(next);
@@ -178,6 +165,7 @@ export function ChannelModelSettings({
     const inferredProtocol = activeModel ? (activeInferredCapability === "video" ? resolveChannelProtocol("video") || "" : defaultProtocolForModel(activeModel, availableProtocols)) : "";
     const activeProtocol = activeModelProfile ? canonicalModelProtocol(activeModelProfile.protocol, availableProtocols) || resolveChannelProtocol(activeInferredCapability) || "" : inferredProtocol;
     const activeCapability = activeModelProfile?.capability || modelProtocolCapability(activeProtocol, availableProtocols) || activeInferredCapability;
+    const splitChecks = activeCapability === "text" && showRequestUrls && !channel.credentialRef && ASSISTANT_MODEL_PROTOCOLS.includes(activeProtocol);
     const signatureHint = signatureCredentialHint(modelProtocolDefinition(activeProtocol, availableProtocols)?.authType);
     const testDisabledReason = !activeProtocol
         ? "请先在「基本信息」中选择接口格式"
@@ -258,17 +246,17 @@ export function ChannelModelSettings({
                     <div className="model-editor-footer">
                         <span className="text-xs text-foreground/50">{draft ? "完成后，点击「保存并使用」保存更改" : "更改实时保存到本地工作区"}</span>
                         <div className="model-editor-footer-actions">
-                            <Popconfirm title="生成一次测试结果？" description="会向当前服务商提交真实生成任务，费用由服务商收取。结果可在任务中心查看。" okText="开始生成" cancelText="取消" disabled={Boolean(testDisabledReason) || detecting} onConfirm={() => { if (activeModel && activeProtocol) void testModel(activeModel, activeCapability, activeProtocol); }}>
+                            {!splitChecks && <Popconfirm title="生成一次测试结果？" description="会向当前服务商提交真实生成任务，费用由服务商收取。结果可在任务中心查看。" okText="开始生成" cancelText="取消" disabled={Boolean(testDisabledReason) || detecting} onConfirm={() => { if (activeModel && activeProtocol) void testModel(activeModel, activeCapability, activeProtocol); }}>
                             <Tooltip title={testDisabledReason}>
                                 <Button
                                     icon={<FlaskConical className="size-4" />}
                                     loading={Boolean(testingModel)}
                                     disabled={Boolean(testDisabledReason) || detecting}
                                 >
-                                    生成测试
+                                    {activeCapability === "image" ? "图片生成测试" : "生成测试"}
                                 </Button>
                             </Tooltip>
-                            </Popconfirm>
+                            </Popconfirm>}
                             <Button disabled={Boolean(testingModel) || detecting} onClick={() => setActiveModel(null)}>完成</Button>
                         </div>
                     </div>
@@ -290,6 +278,9 @@ export function ChannelModelSettings({
                                         updateProfile(activeModel, {
                                             protocol: nextProtocol,
                                             capability: nextCapability,
+                                            routingSource: "user",
+                                            imageCapabilitiesVersion: undefined, videoCapabilitiesVersion: undefined,
+                                            mediaCapabilities: undefined, mediaCapabilitiesVersion: undefined,
                                             capabilityConfig: nextCapabilityConfig,
                                         });
                                         refreshBackendCapability(activeModel, nextCapability, nextProtocol);
@@ -332,14 +323,17 @@ export function ChannelModelSettings({
                                                     {
                                                         protocol: nextProtocol,
                                                         ...assigned,
+                                                        routingSource: "user",
                                                     },
-                                                    true,
                                                 );
                                                 refreshBackendCapability(activeModel, activeCapability, nextProtocol, undefined, keepUserCapability);
                                             }}
                                         />
                                     </>
                                 )}
+                                {splitChecks && <ModelCapabilityChecks key={activeModel} channel={channel} model={activeModel}
+                                    protocol={activeProtocol} disabled={!!testDisabledReason || detecting || Boolean(testingModel)}
+                                    onBusy={busy => setTestingModel(busy ? activeModel : "")} />}
                                 {activeCapability === "text" && channel.scope !== "system" && !protocolLoading && !protocolError ? (
                                     <TextProtocolDetection
                                         key={activeModel}
@@ -350,7 +344,7 @@ export function ChannelModelSettings({
                                         disabled={Boolean(testingModel)}
                                         onRunningChange={setDetecting}
                                         onSelect={(nextProtocol) => {
-                                            updateProfile(activeModel, { protocol: nextProtocol, capabilityConfig: undefined }, true);
+                                            updateProfile(activeModel, { protocol: nextProtocol, capabilityConfig: undefined, routingSource: "user" });
                                             refreshBackendCapability(activeModel, "text", nextProtocol);
                                         }}
                                     />
@@ -376,7 +370,7 @@ export function ChannelModelSettings({
                     },
                 ] : []}
             >
-                {(tabs) => <>{!testingModel && testResult ? <Alert className="mx-6 mt-4 shrink-0" type={testResult.success ? "success" : "error"} title={testResult.detail} showIcon /> : null}{tabs}</>}
+                {(tabs) => <>{!splitChecks && !testingModel && testResult ? <Alert className="mx-6 mt-4 shrink-0" type={testResult.success ? "success" : "error"} title={testResult.detail} showIcon /> : null}{tabs}</>}
             </ModelEditorModal>
         </div>
     );

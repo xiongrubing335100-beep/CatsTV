@@ -179,6 +179,32 @@ export function createDurableTurnProjection() {
   };
 }
 
+// Only project local codes, a route identifier and narrowly matched amounts.
+// Do not forward provider messages, request URLs or headers to the UI.
+function publicModelIssue(turn) {
+  const raw = String(turn.error).slice(0, 8192);
+  const status = Number(raw.match(/^\s*(?:(?:HTTP(?:\/[\d.]+)?|Error:|Status(?: code)?:?)\s*)?([45]\d\d)\b/i)?.[1]);
+  const model = turn.failedModel || turn.modelRef?.modelId;
+  const issue = typeof model === 'string' && /^(?!.*(?:sk-|bearer|token=|:\/\/))[\p{L}\d][\p{L}\d.\/_:+@ -]{0,127}$/iu.test(model) ? { model } : {};
+  if (/insufficient[_ ](?:quota|balance|credits)|(?:余额|额度|积分|配额)不足|quota exceeded|credit balance is too low/i.test(raw)) {
+    const amounts = raw.match(/需要\s*(\d{1,9}(?:\.\d{1,6})?)\s*积分[，,\s]+当前(?:只有|剩余|可用)?\s*(\d{1,9}(?:\.\d{1,6})?)\s*积分/);
+    return { ...issue, kind: 'quota', ...(amounts && { required: amounts[1], available: amounts[2] }) };
+  }
+  let kind;
+  if (status === 402) kind = 'billing';
+  else if (status === 401 || /invalid[_ ]api[_ ]key|incorrect api key|unauthenticated|密钥无效/i.test(raw)) kind = 'auth';
+  else if (status === 403 || /permission_denied/i.test(raw)) kind = 'permission';
+  else if (/model[_ ]not[_ ]found|unknown model|model .*does not exist|模型不存在/i.test(raw)) kind = 'model';
+  else if (/context_length_exceeded|context window exceeded|上下文过长/i.test(raw)) kind = 'context';
+  else if (status === 429) kind = 'rate_limited';
+  else if (status === 408 || status === 504) kind = 'timeout';
+  else if (status >= 500) kind = 'provider_unavailable';
+  else if (/(?:unsupported|not supported|does not support|不支持).{0,60}(?:tools?|function.call|工具调用)|(?:tools?|function.call).{0,60}(?:not supported|unsupported)/i.test(raw)) kind = 'tools';
+  else if ([400, 404, 405, 415, 422].includes(status)) kind = 'protocol';
+  else if (/too many requests|rate[_ ]limit|timed? out|timeout|network|fetch failed|ECONN|ENOTFOUND|socket/i.test(raw)) kind = durableRetryReason(raw.replace(/ECONN\w+/gi, 'connection'));
+  if (kind && kind !== 'model_error') return { ...issue, kind };
+}
+
 export function publicDurableTurn(active, running = false) {
   if (!active) return null;
   // Go canonicalizes continuationId from a claimed receipt before forwarding.
@@ -207,6 +233,8 @@ export function publicDurableTurn(active, running = false) {
   // Keep provider detail in the internal record; streams and old history share
   // the same public projection so an upstream body cannot become UI copy.
   if (result.error && ['model_error', 'provider_error'].includes(result.errorReason)) {
+    const issue = publicModelIssue(active);
+    if (issue) result.modelIssue = issue;
     result.error = '模型没有完成回复。已经完成的操作会保留，请检查结果后再继续。';
   } else if (result.error && result.errorReason === 'turn_interrupted') {
     result.error = '上一轮执行中断，请核对已落地的改动。';

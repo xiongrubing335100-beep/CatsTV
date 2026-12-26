@@ -402,8 +402,9 @@ export function ChannelSettingsPane({ startOllama, onOpenDiagnostics, onOpenMode
             onClose={() => setSelectedChannelId(undefined)}
             onSave={disabledModels => void setAvailability(channel, { disabledModels })}
             onDelete={builtin ? undefined : () => deleteChannel(channel.id)}
-            onEdit={() => {
+            onEdit={model => {
                 cancelCatalog(channel.id);
+                setFocusedModel(model);
                 if (builtin) setEditingChannelId(channel.id);
                 else setServiceEditor(channel);
                 setSelectedChannelId(undefined);

@@ -144,6 +144,7 @@ export function createDurableTurnLifecycle({
     const modelStages = entry.budget?.turnId === active.turnId
       ? entry.budget.modelStages?.map(({ stage, at }) => ({ stage, elapsedMs: at - startedAt })) : undefined;
     return { ...publicDurableTurn(active), ...completion, reasoning,
+      ...(completion.error && { failedModel: active.modelRef?.modelId || assistant?.model }),
       ...delivery,
       ...(Number.isFinite(elapsed) && elapsed >= 0 ? { metrics: { firstTokenMs: null, totalMs: elapsed,
         ...(activitySteps?.length ? { activitySteps } : {}), ...(modelStages?.length ? { modelStages } : {}) } } : {}),

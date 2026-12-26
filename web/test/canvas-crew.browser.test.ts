@@ -87,18 +87,20 @@ test("a blink swaps the face without hiding the cat in the progress row or on it
         const cats = page.locator('.canvas-crew-cat:is([data-role="visual"], [data-role="sound"])');
         expect(await cats.count()).toBe(4);
         const cycles = await cats.evaluateAll(elements => elements.map(cat => {
-            const faces = Array.from(cat.querySelectorAll("img"));
-            const animations = faces.flatMap(img => img.getAnimations());
-            const period = Number(animations[0]?.effect?.getTiming().duration);
-            for (const animation of animations) animation.pause();
-            const visible = new Set<string>();
+            const img = cat.querySelector("img")!;
+            const [animation] = img.getAnimations();
+            const period = Number(animation.effect?.getTiming().duration);
+            animation.pause();
+            const visible = new Set<number>();
             for (let i = 0; i < 100; i++) {
-                for (const animation of animations) animation.currentTime = period * (i + 0.5) / 100;
-                visible.add(faces.map(img => getComputedStyle(img).opacity).join(","));
+                animation.currentTime = period * (i + 0.5) / 100;
+                const style = getComputedStyle(img);
+                if (style.opacity !== "1" || img.width !== 8 * img.height) throw new Error("Hidden or stretched face");
+                visible.add(-new DOMMatrix(style.transform).m41 / img.height);
             }
             return Array.from(visible).sort();
         }));
-        for (const cycle of cycles) expect(cycle).toEqual(["0,1", "1,0"]);
+        for (const cycle of cycles) expect(cycle).toEqual([1, 3]);
         expect(errors).toEqual([]);
     } finally { await page.close(); }
 }, 15000);

@@ -22,6 +22,26 @@ const makeTurn = (reason: string): AssistantTurn => ({
     change: { revisionBefore: 1, revisionAfter: 2, createdNodeIds: ["saved-node"], updatedNodeIds: [], createdEdgeIds: [] },
     proposals: [{ proposalId: "confirmed-proposal", kind: "video", model: "test-video-model", modelKey: "test-video-model", nodeIds: ["saved-node"] }],
 });
+test("a rejected API request keeps model, quota and recovery actions together without resubmitting", () => {
+    const turn = makeTurn("provider_error");
+    turn.modelIssue = { kind: "quota", model: "demo-quota", required: "0.01", available: "0.00" };
+    const noop = () => {};
+    const props = { turn, handledProposals: new Set(["confirmed-proposal"]), onLocate: noop, onUndo: noop,
+        onRunProposal: noop, onDismissProposal: noop, onContinue: noop, onSwitchModel: noop, onManageModels: noop };
+    const html = renderTurn(<CanvasAssistantTurnView {...props} latest readOnly={false} />);
+    expect(html).toContain('class="canvas-assistant-incomplete" role="status"');
+    expect(html).toContain("API 积分不足");
+    expect(html).toContain("本轮模型 · demo-quota");
+    expect(html).toContain("需要 0.01 积分，当前只有 0.00 积分。");
+    expect(html).toContain("切换模型");
+    expect(html).toContain("管理 API");
+    expect(html).not.toContain("继续处理");
+    expect(html).toContain("新建 1 个节点");
+    const past = renderTurn(<CanvasAssistantTurnView {...props} latest={false} readOnly={false} />);
+    expect(past).toContain("demo-quota");
+    expect(past).not.toContain("切换模型");
+});
+
 for (const reason of ["model_error", "provider_error"])
     test(reason + " is incomplete/continuable while committed changes and started proposal stay visible", () => {
         const turn = makeTurn(reason);

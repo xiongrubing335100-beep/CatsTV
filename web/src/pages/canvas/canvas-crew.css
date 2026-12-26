@@ -56,15 +56,10 @@
     user-select: none;
 }
 
-.canvas-crew-cat img {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
+.canvas-crew-cat > .canvas-team-avatar {
+    display: block;
+    --sprite-size: 100%;
 }
-
-.canvas-crew-cat img + img { opacity: 0; }
 
 .canvas-crew-layer {
     position: absolute;
@@ -111,13 +106,9 @@
     .canvas-crew-pulse i:nth-child(2) { animation-delay: -0.8s; }
     .canvas-crew-pulse i:nth-child(3) { animation-delay: -0.55s; }
 
-    /* Both faces must inherit the same phase, or the whole cat flashes off. */
-    .canvas-crew-cat[data-role="sound"] { --crew-blink-offset: -1.2s; }
-    .canvas-crew-cat[data-role="visual"] { --crew-blink-offset: -2.65s; }
-    .canvas-crew-cat img:not(:only-child) {
-        animation: crew-eyes-open 4.8s steps(1) var(--crew-blink-offset, 0s) infinite;
+    .canvas-crew-cat:is([data-state="working"], [data-state="waiting"]) img {
+        animation: crew-blink 4.8s step-end var(--cat-delay, 0s) infinite;
     }
-    .canvas-crew-cat img:nth-child(2) { animation-name: crew-blink; }
     .canvas-crew-anchor[data-state="working"] .canvas-crew-cat { animation: crew-work 2.6s ease-in-out infinite; }
     .canvas-crew-anchor[data-state="waiting"] .canvas-crew-cat { animation: crew-breathe 3.8s ease-in-out infinite; }
     .canvas-crew-anchor[data-role="sound"] .canvas-crew-cat { animation-delay: -0.7s; }
@@ -133,14 +124,9 @@
     45% { opacity: 1; }
 }
 
-@keyframes crew-eyes-open {
-    0%, 99% { opacity: 1; }
-    96% { opacity: 0; }
-}
-
+/* Use the underlying task pose until the final blink, then resume it. */
 @keyframes crew-blink {
-    0%, 99% { opacity: 0; }
-    96% { opacity: 1; }
+    97% { transform: translateX(-12.5%); }
 }
 
 @keyframes crew-work {

@@ -335,7 +335,10 @@ test("models-only local default is selectable and survives reload", async () => 
         await picker.click();
         expect(await picker.isDisabled()).toBe(false);
         const option = page.getByRole('dialog', { name: '选择助手模型' }).getByRole('option');
-        expect(await option.allTextContents()).toEqual(["deepseek-v4-flash:free"]);
+        expect(await option.count()).toBe(1);
+        await option.getByText("deepseek-v4-flash:free", { exact: true }).waitFor({ state: "visible", timeout: 3000 });
+        expect(await option.getByText("未测试", { exact: true }).isVisible()).toBe(true);
+        expect(await picker.getAttribute("title")).toContain(" · deepseek-v4-flash:free");
         await option.click();
         await page.getByRole('dialog', { name: '选择助手模型' }).waitFor({ state: 'hidden' });
         await page.getByRole("button", { name: "切换主题" }).click();

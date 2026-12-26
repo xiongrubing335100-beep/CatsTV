@@ -510,6 +510,7 @@ export function builtinPresetForProtocol(protocol?: string): BuiltinPresetPlugin
 
 /** 把旧档案依次交给每个内置插件升级；不属于自己的档案原样返回。 */
 export function upgradeBuiltinModelProfile<T>(profile: T, channel?: BuiltinPresetChannelLike): T {
+    if ((profile as { routingSource?: string } | undefined)?.routingSource === "user") return profile;
     return allKnownBuiltinPresets().reduce((next, [, plugin]) => plugin.upgradeProfile(next, channel), profile);
 }
 

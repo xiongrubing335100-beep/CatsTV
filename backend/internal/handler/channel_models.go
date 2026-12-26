@@ -25,6 +25,31 @@ type channelModelCatalogs interface {
 }
 
 func RegisterChannelModelRoutes(r *gin.RouterGroup, catalogs channelModelCatalogs) {
+	r.POST("/ai/model-probe", func(c *gin.Context) {
+		user, err := currentUser(c, catalogs)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		if err := catalogs.RequireFeature(platform.FeatureCustomChannels); err != nil {
+			failService(c, err)
+			return
+		}
+		if !enforceRateLimit(c, "model-probe:"+user.ID, 30, time.Minute) {
+			return
+		}
+		var input generation.ModelProbeRequest
+		if c.ShouldBindJSON(&input) != nil {
+			fail(c, http.StatusBadRequest, errors.New("模型测试参数格式错误"))
+			return
+		}
+		result, err := generation.ProbeChannelModel(c.Request.Context(), input)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
+	})
 	r.POST("/ai/models", func(c *gin.Context) {
 		user, err := currentUser(c, catalogs)
 		if err != nil {

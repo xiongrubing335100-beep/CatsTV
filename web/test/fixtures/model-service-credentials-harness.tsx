@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import { App, ConfigProvider } from "antd";
+import { App, ConfigProvider, Modal } from "antd";
 import { getAntThemeConfig } from "../../src/lib/app-theme";
 import { ModelServiceEditor } from "../../src/pages/settings/model-service-editor";
 import { createModelChannel, useConfigStore, type ModelChannel } from "../../src/stores/use-config-store";
@@ -102,10 +103,20 @@ if (scenario === "new-service" && new URLSearchParams(location.search).has("with
 const saved: Array<{ id: string; name: string; apiKey: string; secretKey?: string; models: string[]; profiles: Array<{ model: string; capability: string }> }> = [];
 (globalThis as unknown as { __saved: typeof saved }).__saved = saved;
 
+const editor = <ModelServiceEditor initial={scenario === "new-service" ? undefined : channel} onClose={() => {}} onSave={async (savedChannel) => { saved.push({ id: savedChannel.id, name: savedChannel.name, apiKey: savedChannel.apiKey, secretKey: savedChannel.secretKey, models: savedChannel.models, profiles: (savedChannel.modelProfiles || []).map((profile) => ({ model: profile.model, capability: profile.capability })) }); }} />;
+
+// 全局设置本身是一个弹窗，模型类型下拉框必须能在二级弹窗中用鼠标选择。
+function SettingsDialog() {
+    const [ready, setReady] = useState(false);
+    const [opened, setOpened] = useState(false);
+    return <Modal open footer={null} afterOpenChange={setReady}>
+        <button type="button" disabled={!ready} onClick={() => setOpened(true)}>Open editor</button>
+        {opened && editor}
+    </Modal>;
+}
+
 createRoot(document.getElementById("root")!).render(
     <ConfigProvider theme={getAntThemeConfig(dark)}>
-        <App>
-            <ModelServiceEditor initial={scenario === "new-service" ? undefined : channel} onClose={() => {}} onSave={async (savedChannel) => { saved.push({ id: savedChannel.id, name: savedChannel.name, apiKey: savedChannel.apiKey, secretKey: savedChannel.secretKey, models: savedChannel.models, profiles: (savedChannel.modelProfiles || []).map((profile) => ({ model: profile.model, capability: profile.capability })) }); }} />
-        </App>
+        <App>{scenario === "compatible-seedance" ? <SettingsDialog /> : editor}</App>
     </ConfigProvider>,
 );

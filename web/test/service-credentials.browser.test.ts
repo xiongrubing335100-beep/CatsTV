@@ -262,7 +262,7 @@ test("a manually added model keeps the type the user picked, and adding without 
         await page.locator(".model-service-manual button").click();
         await page.getByText("请先选择模型类型，再点「添加」").waitFor();
         expect(await page.locator(".model-service-model").count()).toBe(0);
-        expect(await page.getByText("已选 0 个").count()).toBe(1);
+        expect(await page.getByText("已保留 0 个").count()).toBe(1);
         await shot(page, "03-manual-type-required");
         // 筛选区也有「视频」两个字，只有下拉弹层里的选项才算选类型。
         await page.locator(".model-service-manual .ant-select").click();
@@ -275,7 +275,7 @@ test("a manually added model keeps the type the user picked, and adding without 
         const row = page.locator(".model-service-model").filter({ hasText: "doubao-seedance-2.5" });
         await row.waitFor();
         expect(await row.locator(".model-service-kind").textContent()).toBe("视频");
-        expect(await page.getByText("已选 1 个").count()).toBe(1);
+        expect(await page.getByText("已保留 1 个").count()).toBe(1);
         // 加完一个模型，类型回到未选：下一个模型要重新选，不会被上一次的视频带走。
         expect((await page.locator(".model-service-manual .ant-select").textContent())?.trim()).toBe("选择类型");
         await shot(page, "03b-manual-model-added");
@@ -410,10 +410,11 @@ test("the model-level protocol panel says where each of the two keys goes", asyn
     } finally { await page.close(); }
 }, 60000);
 
-test("reduced motion keeps manual and row type pickers selectable, and choosing one video protocol configures sibling video models", async () => {
+test("manual and row type pickers remain clickable in nested settings with reduced motion", async () => {
     const page = await browser.newPage({ viewport: { width: 1120, height: 900 }, deviceScaleFactor: 2, reducedMotion: "reduce" });
     try {
         await page.goto(server.url.toString() + "?scenario=compatible-seedance");
+        await page.getByRole("button", { name: "Open editor" }).click();
         await page.getByRole("textbox", { name: "模型 ID", exact: true }).waitFor();
 
         // 在减少动态效果（Windows 常见设置）下，手动输入 ID 的类型下拉仍可在视口内展开并选择。

@@ -14,6 +14,8 @@ cleanup_staged_app() {
 trap cleanup_staged_app EXIT
 
 quit_installed_app() {
+  # Do not launch an idle app (and open its workspace) just to quit it.
+  pgrep -f '^/Applications/CatsTV.app/Contents/MacOS/CatsTV$' >/dev/null || return 0
   osascript -e 'tell application id "com.wails.catstv" to quit' 2>/dev/null || true
   for _ in 1 2 3 4 5; do
     pgrep -f '^/Applications/CatsTV.app/Contents/MacOS/CatsTV$' >/dev/null || return 0

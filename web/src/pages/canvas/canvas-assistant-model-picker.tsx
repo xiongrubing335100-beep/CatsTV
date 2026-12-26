@@ -6,7 +6,8 @@ import { ChannelModelMenu, useChannelModelOptions, type ChannelModelEmptyState, 
 import { useLocalCreationStatus } from "@/hooks/use-local-creation-status";
 import { assistantModelOptions, resolveAssistantModel } from "@/lib/assistant-model";
 import { useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
-import { decodeChannelModel, encodeChannelModel, useConfigStore, type AiConfig } from "@/stores/use-config-store";
+import { currentModelConnectionReceipt, modelTestStatus, modelTestSummary, useModelConnectionTests } from "@/stores/use-model-connection-tests";
+import { decodeChannelModel, encodeChannelModel, isBuiltinCatsTVChannel, useConfigStore, type AiConfig } from "@/stores/use-config-store";
 import { AssistantEffortMenu, effortLabel } from "./assistant-effort-menu";
 
 export function CanvasAssistantModelPicker({ busy, onManage }: { busy: boolean; onManage?: () => void }) {
@@ -19,7 +20,14 @@ export function CanvasAssistantModelPicker({ busy, onManage }: { busy: boolean; 
     const codex = useLocalCreationStatus("codex", true, menuOpen);
     const antigravity = useLocalCreationStatus("antigravity", true, menuOpen);
     const gemini = useLocalCreationStatus("gemini-web");
-    const options = useChannelModelOptions(config, assistantModelOptions(config), selected);
+    const receipts = useModelConnectionTests(state => state.receipts);
+    const options = useChannelModelOptions(config, assistantModelOptions(config), selected).map(option => {
+        const channel = config.channels.find(item => item.id === option.channelId);
+        const model = decodeChannelModel(option.value)?.model;
+        if (!channel || !model || channel.scope === "system" || channel.credentialRef || isBuiltinCatsTVChannel(channel)) return option;
+        const receipt = currentModelConnectionReceipt(receipts, channel, model);
+        return { ...option, statusLabel: modelTestStatus(receipt), statusHint: modelTestSummary(receipt) };
+    });
     const emptyChannels: Record<string, ChannelModelEmptyState> = {};
     const nativeOptions: ChannelModelOption[] = [];
     let checkingModel = false;

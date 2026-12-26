@@ -120,6 +120,11 @@ function AssistantConversation(props: Props & { onPendingFiles: (pending: boolea
     }, [props.onClearGoalAdjustment]);
     const revisionSessionMismatch = Boolean(revisionTarget && revisionTarget.sessionId !== assistant.sessionId);
     const panelRef = useRef<HTMLDivElement>(null);
+    function openModelPicker() {
+        const picker = panelRef.current?.querySelector<HTMLButtonElement>('.canvas-assistant-composer .channel-model-trigger[data-variant="assistant"]');
+        if (picker && !picker.disabled) picker.click();
+        else onOpenModelSettings();
+    }
     const focusedRequest = useRef(0);
     const activeRun = assistant.streaming || assistant.awaitingReceipt;
     const superLive = activeRun && assistant.pendingAgentMode === "super";
@@ -597,9 +602,7 @@ function AssistantConversation(props: Props & { onPendingFiles: (pending: boolea
                     {notice.action === "model-settings" ? (
                         <Button size="small" onClick={() => {
                             if (assistant.status?.reason === "credential_missing") return onOpenModelSettings();
-                            const picker = panelRef.current?.querySelector<HTMLButtonElement>('.canvas-assistant-composer .channel-model-trigger[data-variant="assistant"]');
-                            if (picker && !picker.disabled) picker.click();
-                            else onOpenModelSettings();
+                            openModelPicker();
                         }}>{notice.actionLabel}</Button>
                     ) : notice.action === "retry" ? (
                         <Button size="small" loading={assistant.statusBusy} onClick={() => void assistant.restartHost()}>{notice.actionLabel}</Button>
@@ -641,6 +644,8 @@ function AssistantConversation(props: Props & { onPendingFiles: (pending: boolea
                         generationDisabled={assistant.streaming || assistant.sessionBusy || assistant.awaitingReceipt || !assistant.historyLoaded || Boolean(assistant.historyError)}
                         onLocate={onLocateNodes}
                         onOpenCodexSettings={props.onOpenCodexSettings}
+                        onSwitchModel={openModelPicker}
+                        onManageModels={onOpenModelSettings}
                         onQuoteReply={inputReady && !composerDisabled ? quoteReply : undefined}
                         onEditSkillPackage={inputReady && !readOnly ? setSkillPackageId : undefined}
                         onUndo={(turnId) => void assistant.undoTurn(turnId)}

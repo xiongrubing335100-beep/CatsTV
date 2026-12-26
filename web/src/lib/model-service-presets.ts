@@ -289,6 +289,7 @@ export function serviceModelProfile(channel: ModelChannel, item: ChannelModelCat
     const preset = channel.apiFormat === "gemini" ? "gemini" : servicePresetFor(channel);
     const plugin = builtinPreset(preset);
     const rawExisting = channel.modelProfiles?.find((profile) => profile.model === item.id);
+    if (!explicitCapability && rawExisting?.routingSource === "user") return rawExisting;
     const existing = rawExisting ? upgradeBuiltinModelProfile(rawExisting, channel) : rawExisting;
     if (existing?.protocol && !explicitCapability) {
         const matching = protocols.filter((p) => p.value === existing.protocol && p.enabled !== false);

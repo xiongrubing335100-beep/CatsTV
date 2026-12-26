@@ -95,6 +95,8 @@ type CanvasNodeToolbarProps = {
     workspaceMode?: CanvasWorkspaceMode;
 };
 
+const hiddenImageMenuTools = new Set(["resize", "view", "info", "generationInfo", "saveAsset", "copyPrompt", "delete"]);
+
 export function CanvasNodeToolbar({
     node,
     onEditImage,
@@ -404,11 +406,13 @@ export function CanvasNodeToolbar({
         add("inpaint", "视频局部修改", <Brush />, () => onVideoEditOperation(node, "inpaint"));
     }
     for (const tool of allTools.sort(compareToolbarTools)) {
-        if (["split", "annotation", "download", "viewImage"].includes(tool.id) || (hasImage && tool.id === "resize")) continue;
+        if (["split", "annotation", "download", "viewImage"].includes(tool.id)) continue;
+        // 已锁定的图片仍需能从这里解锁。
+        if (hasImage && (hiddenImageMenuTools.has(tool.id) || (tool.id === "node-lock" && !node.metadata?.locked))) continue;
         if (![...more.values()].some((t) => t.label === tool.label)) more.set(tool.id, tool);
     }
     if (hasImage) add("superResolve", "高清放大", <Sparkles />, () => onSuperResolve(node));
-    if (onOpenInTools) add("open-in-tools", "在工具中打开", <Toolbox />, onOpenInTools);
+    if (!isImage && onOpenInTools) add("open-in-tools", "在工具中打开", <Toolbox />, onOpenInTools);
     const button = (label: string, icon: ReactNode, run: () => void, disabled = false, pressed?: boolean) => (
         <button type="button" className="aceternity-dock-command" aria-label={label} data-tooltip={label} disabled={disabled} aria-pressed={pressed} onClick={run}>
             {icon}

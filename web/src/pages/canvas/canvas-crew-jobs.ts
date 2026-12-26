@@ -1,5 +1,4 @@
-import type { CanvasAgentWork } from "@/components/canvas/canvas-agent-motion";
-import { canvasAgentTaskKey } from "@/components/canvas/canvas-agent-motion";
+import { canvasAgentTaskKey, canvasGoalTaskAvatar, type CanvasAgentWork } from "@/components/canvas/canvas-agent-motion";
 import type { AssistantGoalProject, AssistantTurn } from "@/services/api/agent-assistant";
 import type { GoalTask, GoalTaskRole, GoalTeam } from "@/services/api/assistant-goal-team";
 import type { CanvasNodeData } from "@/types/canvas";
@@ -7,7 +6,8 @@ import type { AssistantActivity } from "./canvas-assistant-activity";
 
 export const crewNames = {
     super: "Super Agent", writer: "编剧猫", visual: "美术猫", sound: "声音猫", director: "导演猫",
-};
+    editor: "剪辑猫", reviewer: "审片猫", layout: "排版猫", generalist: "通用猫",
+} satisfies Record<GoalTaskRole | "super", string>;
 export type CrewRole = keyof typeof crewNames;
 export type CrewState = "working" | "waiting" | "queued" | "confirm" | "issue" | "done" | "stopped";
 export type CrewJob = {
@@ -18,10 +18,6 @@ export type CrewJob = {
 };
 type Nodes = ReadonlyMap<string, CanvasNodeData>;
 
-const roleForTask: Record<GoalTaskRole, CrewRole> = {
-    writer: "writer", visual: "visual", sound: "sound", director: "director", editor: "director",
-    reviewer: "super", layout: "super", generalist: "super",
-};
 const roleForKind: Record<string, CrewRole> = {
     text: "writer", markdown: "writer", script: "writer", image: "visual", audio: "sound", video: "director",
 };
@@ -43,8 +39,9 @@ function taskLabel(state: CrewState, title: string) {
 export function teamJobs(team: GoalTeam | undefined, live: boolean): CrewJob[] {
     if (!team) return [];
     return team.tasks.flatMap<CrewJob>(task => {
-        const role = roleForTask[task.role];
-        if (!role || task.role === "reviewer") return [];
+        const role = task.role;
+        // Reviewers have their own review status, not an extra node assignment.
+        if (role === "reviewer" || !Object.hasOwn(crewNames, role)) return [];
         let state = stateForTeam[task.status];
         if (!state) return [];
         if (state === "queued" || state === "working") {
@@ -69,7 +66,7 @@ export function projectJobs(project: AssistantGoalProject, presence: ReadonlyMap
         const item = presence.get(canvasAgentTaskKey(project.id, task.id));
         const same = item?.revision === undefined || task.revision === undefined || item.revision === task.revision;
         const live = same ? item : undefined;
-        const role = roleForKind[task.kind];
+        const role = canvasGoalTaskAvatar(task.kind);
         const nodeId = task.output?.nodeId ?? live?.targetNodeId ?? task.targetNodeId;
         let state: CrewState;
         if (task.status === "failed" || task.status === "blocked") state = "issue";

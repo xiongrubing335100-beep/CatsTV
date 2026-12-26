@@ -65,6 +65,8 @@ export type ModelChannel = {
         capabilityConfig?: ModelCapabilityConfig;
         /** "user" 表示能力参数由用户在「能力与参数」里亲手改过；未标记的配置只是界面默认值，不能拿来拦截生成。 */
         capabilitySource?: "user";
+        /** 用户指定的模型类型和接口格式独立于能力参数。 */
+        routingSource?: "user";
         imageCapabilitiesVersion?: string;
         videoCapabilitiesVersion?: string;
         mediaCapabilities?: MediaCapabilities;

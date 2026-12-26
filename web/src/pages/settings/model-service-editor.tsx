@@ -20,7 +20,7 @@ import type { ModelCapability, ModelChannel } from "@/stores/use-config-store";
 import { ChannelModelSettings } from "./channel-model-settings";
 import { includePausedModels } from "./service-model-directory";
 import { ChannelRequestAddressBlocks } from "./channel-request-addresses";
-import { currentModelConnectionReceipt, useModelConnectionTests } from "@/stores/use-model-connection-tests";
+import { currentModelConnectionReceipt, modelTestStatus, modelTestSummary, useModelConnectionTests } from "@/stores/use-model-connection-tests";
 import { ModelServicePicker, LocalServiceHelp, ProviderMark } from "./model-service-shortcuts";
 import { ServiceAssistantPanel } from "./service-assistant-panel";
 import type { ConnectionProposal } from "@/lib/service-assistant";
@@ -68,9 +68,10 @@ export function updateManualModelEntry(options: {
         ? resolveSibling(strippedDraft, {
             ...prevProfile,
             model: nextId,
+            routingSource: "user",
             displayName: prevProfile.displayName === previousId ? undefined : prevProfile.displayName,
         })
-        : resolveSibling(strippedDraft, serviceModelProfile(strippedDraft, nextItem, protocols, capability));
+        : resolveSibling(strippedDraft, { ...serviceModelProfile(strippedDraft, nextItem, protocols, capability), routingSource: "user" });
     return {
         catalog: catalog.map((item) => item.id === previousId ? nextItem : item),
         channel: {
@@ -287,8 +288,8 @@ function ServiceConnection({ channel, choice, initialModel, protocols, setProtoc
             if (protocols.some((item) => item.value === profile.protocol && item.module)) return profile;
             const previous = existingByModel.get(profile.model);
             const metadata = enriched.find((item) => item.model === profile.model);
-            if (!metadata?.capabilityConfig) return profile;
-            if (previous && (hasUserModelCapability(previous) || previous.capabilityConfig) && previous.capability === profile.capability && !metadata.imageCapabilitiesVersion && !metadata.videoCapabilitiesVersion) return profile;
+            if (!metadata?.capabilityConfig || profile.routingSource === "user" || metadata.capability !== profile.capability || hasUserModelCapability(previous)) return profile;
+            if (previous?.capabilityConfig && previous.capability === profile.capability && !metadata.imageCapabilitiesVersion && !metadata.videoCapabilitiesVersion) return profile;
             return { ...profile, capabilityConfig: metadata.capabilityConfig };
         }) }));
         setCatalog(next);
@@ -339,7 +340,9 @@ function ServiceConnection({ channel, choice, initialModel, protocols, setProtoc
     const changeModelCapability = (id: string, capability: ModelCapability) => {
         const existingItem = catalog.find((candidate) => candidate.id === id) || { id };
         const nextItem: ChannelModelCatalogItem = { ...existingItem, modelType: capability };
-        const profile = withSiblingProtocol(draft, serviceModelProfile(draft, nextItem, protocols, capability));
+        const profile = withSiblingProtocol(draft, { ...serviceModelProfile(draft, nextItem, protocols, capability),
+            routingSource: "user", imageCapabilitiesVersion: undefined, videoCapabilitiesVersion: undefined,
+            mediaCapabilities: undefined, mediaCapabilitiesVersion: undefined });
         setCatalog((current) => current.some((item) => item.id === id) ? current.map((item) => item.id === id ? nextItem : item) : [...current, nextItem]);
         setDraft((current) => ({ ...current, modelProfiles: [...(current.modelProfiles || []).filter((p) => p.model !== id), profile] }));
         if (draft.models.includes(id) && !profile.protocol) {
@@ -416,7 +419,7 @@ function ServiceConnection({ channel, choice, initialModel, protocols, setProtoc
         const existingCapability = existingItem ? serviceModelProfile(draft, existingItem, protocols).capability : undefined;
         if (draft.models.includes(id) && existingCapability === manualCapability) { setError("这个模型已在列表中"); return; }
         const nextItem: ChannelModelCatalogItem = { ...(existingItem || { id }), modelType: manualCapability };
-        const profile = withSiblingProtocol(draft, serviceModelProfile(draft, nextItem, protocols, manualCapability));
+        const profile = withSiblingProtocol(draft, { ...serviceModelProfile(draft, nextItem, protocols, manualCapability), routingSource: "user" });
         if (!profile.protocol) {
             setNotice("请在高级模型设置中，为这个模型选择服务商要求的接口格式。");
             setEditingCapabilities(true);
@@ -596,17 +599,24 @@ function ServiceConnection({ channel, choice, initialModel, protocols, setProtoc
             </div> : <div className="model-service-models">
                 <div className="model-service-catalog-header"><div>
                     <h3>{initial ? "管理服务中的模型" : "选择你要使用的模型"}</h3>
-                    <p>{draft.name || "我的模型服务"} · {initial ? "勾选要保留的模型，启停请在模型列表中调整" : catalogRead ? "目录已读取" : "支持手动添加模型"}</p>
+                    <p>{draft.name || "我的模型服务"} · {initial ? "勾选保留模型，开关控制启停。助手模型在 Super Agent 输入框下方选择。" : catalogRead ? "目录已读取" : "支持手动添加模型"}</p>
                 </div><Button icon={<Search size={14} />} loading={busy} disabled={protocolLoading} onClick={() => void fetchModels()}>读取模型</Button></div>
                 <Input aria-label="搜索模型" prefix={<Search size={16} />} placeholder="搜索模型名称" value={query} onChange={(event) => setQuery(event.target.value)} allowClear />
-                <div className="model-service-filter"><Segmented value={filter} onChange={(value) => setFilter(String(value))} options={[{ label: "全部", value: "all" }, ...Object.entries(CAPABILITY_LABELS).map(([value, label]) => ({ value, label }))]} /><span>已选 {draft.models.length} 个</span></div>
+                <div className="model-service-filter"><Segmented value={filter} onChange={(value) => setFilter(String(value))} options={[{ label: "全部", value: "all" }, ...Object.entries(CAPABILITY_LABELS).map(([value, label]) => ({ value, label }))]} /><span>已保留 {draft.models.length} 个</span></div>
                 <div className="model-service-catalog">
                     {protocolLoading ? <Spin /> : visibleModels.length ? visibleModels.map((item) => {
                         const profile = serviceModelProfile(draft, item, protocols);
                         const receipt = currentModelConnectionReceipt(receipts, draft, item.id);
                         const displayName = (item.displayName || item.id) + (draft.disabledModels?.includes(item.id) ? "（已停用）" : "");
                         const isManualItem = !sourceCatalogIds.has(item.id);
-                        return <label key={item.id} className="model-service-model"><Checkbox disabled={busy} checked={draft.models.includes(item.id)} onChange={(event) => toggleModel(item.id, event.target.checked)} /><span><strong>{displayName}</strong>{displayName !== item.id && <small>{item.id}</small>}</span><span className="model-service-kind-wrap" onClick={(event) => { event.preventDefault(); event.stopPropagation(); }}><Select aria-label={`${displayName} 模型类型`} className="model-service-kind" size="small" variant="borderless" popupMatchSelectWidth={false} classNames={{ popup: { root: "model-service-type-select-popup" } }} disabled={busy} value={profile.capability} options={Object.entries(CAPABILITY_LABELS).map(([value, label]) => ({ value, label }))} onChange={(nextCapability) => changeModelCapability(item.id, nextCapability)} /></span><small title={receipt?.detail}>{receipt ? receipt.success ? "测试通过" : "测试失败" : "未测试"}</small>{isManualItem && <span className="model-service-row-actions" onClick={(event) => { event.preventDefault(); event.stopPropagation(); }}><button type="button" className="model-service-icon-btn" aria-label={`修改模型 ${item.id}`} title="修改模型 ID" disabled={busy} onClick={() => startEditManual(item.id)}><Pencil size={13} /></button><button type="button" className="model-service-icon-btn is-danger" aria-label={`删除模型 ${item.id}`} title="删除模型" disabled={busy} onClick={() => removeManualModel(item.id)}><Trash2 size={13} /></button></span>}</label>;
+                        return <label key={item.id} className="model-service-model"><Checkbox disabled={busy} checked={draft.models.includes(item.id)} onChange={(event) => toggleModel(item.id, event.target.checked)} /><span><strong>{displayName}</strong>{displayName !== item.id && <small>{item.id}</small>}</span><span className="model-service-kind-wrap" onClick={(event) => { event.preventDefault(); event.stopPropagation(); }}><Select aria-label={`${displayName} 模型类型`} className="model-service-kind" size="small" variant="borderless" popupMatchSelectWidth={false} classNames={{ popup: { root: "model-service-type-select-popup" } }} disabled={busy} value={profile.capability} options={Object.entries(CAPABILITY_LABELS).map(([value, label]) => ({ value, label }))} onChange={(nextCapability) => changeModelCapability(item.id, nextCapability)} /></span><Button size="small" type="text" aria-label={`配置与测试 ${item.id}`}
+                            title={draft.models.includes(item.id) ? "配置与测试 · " + modelTestSummary(receipt) : "请先勾选模型"}
+                            disabled={busy || !draft.models.includes(item.id)} onClick={event => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                setEditingCapabilities(true);
+                                setFocusModel(current => ({ model: item.id, token: (current?.token || 0) + 1 }));
+                            }}>{modelTestStatus(receipt)} ›</Button>{isManualItem && <span className="model-service-row-actions" onClick={(event) => { event.preventDefault(); event.stopPropagation(); }}><button type="button" className="model-service-icon-btn" aria-label={`修改模型 ${item.id}`} title="修改模型 ID" disabled={busy} onClick={() => startEditManual(item.id)}><Pencil size={13} /></button><button type="button" className="model-service-icon-btn is-danger" aria-label={`删除模型 ${item.id}`} title="删除模型" disabled={busy} onClick={() => removeManualModel(item.id)}><Trash2 size={13} /></button></span>}</label>;
                     }) : <div className="model-service-empty"><Search size={23} /><strong>{query ? "没有找到匹配的模型" : "添加你的第一个模型"}</strong><p>{query ? "换个关键词，或在下方手动添加。" : "读取服务商的模型目录，或填写准确的模型 ID。"}</p></div>}
                 </div>
                 <div className={`model-service-manual${editingManualId !== null ? " is-editing" : ""}`}><Input aria-label="模型 ID" placeholder={editingManualId !== null ? "修改模型 ID" : "手动输入模型 ID"} value={manualName} disabled={busy} onChange={(event) => setManualName(event.target.value)} onPressEnter={submitManual} /><Select aria-label="模型类型" placeholder="选择类型" value={manualCapability} disabled={busy} popupMatchSelectWidth={false} classNames={{ popup: { root: "model-service-type-select-popup" } }} onChange={setManualCapability} options={Object.entries(CAPABILITY_LABELS).map(([value, label]) => ({ value, label }))} /><Button type={editingManualId !== null ? "primary" : "default"} disabled={busy || protocolLoading || !manualName.trim()} onClick={submitManual}>{editingManualId !== null ? "保存修改" : "添加"}</Button>{editingManualId !== null && <Button disabled={busy} onClick={cancelEditManual}>取消</Button>}</div>

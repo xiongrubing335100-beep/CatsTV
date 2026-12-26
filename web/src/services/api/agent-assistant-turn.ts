@@ -7,6 +7,8 @@ export type AssistantClarification = {
 
 export type AssistantDeliveredNode = { nodeId: string; title: string; kind: string; snippet?: string };
 
+export type AssistantModelIssue = { kind: string; model?: string; required?: string; available?: string };
+
 export type AgentTurnEnd = {
     /** Backend projection of the source turn's durable intent fence. */
     proposalsInvalidated?: boolean;
@@ -47,6 +49,7 @@ export type AgentTurnEnd = {
     plan?: AssistantPlan | null;
     error: string | null;
     errorReason?: string | null;
+    modelIssue?: AssistantModelIssue;
     cancelled: boolean;
     supplements?: string[];
     attachments?: AssistantAttachment[];
@@ -96,6 +99,7 @@ export type AssistantTurn = {
     plan?: AssistantPlan | null;
     error: string | null;
     errorReason?: string | null;
+    modelIssue?: AssistantModelIssue;
     cancelled: boolean;
     supplements?: string[];
     attachments?: AssistantAttachment[];

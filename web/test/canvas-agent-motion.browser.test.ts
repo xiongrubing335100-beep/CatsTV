@@ -9,7 +9,6 @@ beforeAll(async () => {
     const build = await Bun.build({
         entrypoints: [import.meta.dir + "/fixtures/canvas-agent-motion-harness.tsx"],
         target: "browser",
-        loader: { ".png": "dataurl" },
         define: { "process.env.NODE_ENV": '"production"' },
     });
     if (!build.success) throw new Error(build.logs.join("\n"));
@@ -73,6 +72,15 @@ test("left rail icons launch in the body overlay and land on nodes through live 
     page.setDefaultTimeout(3500);
     try {
         await page.goto(server.url.toString());
+        const portraits = page.locator("[data-agent-source-id] img");
+        await portraits.nth(1).waitFor();
+        const sources = await portraits.evaluateAll(images => Promise.all(images.map(async element => {
+            const image = element as HTMLImageElement;
+            await image.decode();
+            return { src: image.currentSrc, size: [image.naturalWidth, image.naturalHeight] };
+        })));
+        expect(sources.map(item => item.size)).toEqual([[512, 64], [512, 64]]);
+        expect(sources[0].src).not.toBe(sources[1].src);
         await page.evaluate(() => {
             const starts = new Map<string, number>();
             (window as Window & { starts?: Map<string, number> }).starts = starts;

@@ -11,7 +11,7 @@ import { isChannelModelEnabled, modelDisplayName, resolveModelChannel, useConfig
 import { ModelIcon } from "@/components/model-picker";
 import "./channel-model-menu.css";
 
-export type ChannelModelOption = { value: string; label: string; channelId: string; channelLabel: string; icon?: ReactNode; disabledReason?: string };
+export type ChannelModelOption = { value: string; label: string; channelId: string; channelLabel: string; icon?: ReactNode; statusLabel?: string; statusHint?: string; disabledReason?: string };
 export type ChannelModelEmptyState = { label: string; detail: string; action: string; onAction: () => void };
 
 export function ApiChannelIcon({ channel }: { channel?: ModelChannel }) {
@@ -68,6 +68,8 @@ export function ChannelModelMenu({ label, options, value, disabled, placeholder,
     const popup = useRef<HTMLDivElement>(null);
     const dialogId = useId();
     const selection = selectedOption ?? options.find(option => option.value === value);
+    const selectionLabel = variant === "assistant" && selection
+        ? `${selection.channelLabel} · ${selection.label}` : selection?.label || placeholder;
     const channelNames = new Map(options.map(option => [option.channelId, option.channelLabel]));
     if (selection) channelNames.set(selection.channelId, selection.channelLabel);
     for (const [id, channel] of Object.entries(emptyChannels ?? {})) channelNames.set(id, channel.label);
@@ -159,7 +161,7 @@ export function ChannelModelMenu({ label, options, value, disabled, placeholder,
         content={<div className="channel-model-menu" data-layout={layout} data-variant={variant} id={dialogId} ref={popup} role="dialog" aria-label={`选择${label}`} onKeyDown={handleKeys} data-canvas-no-zoom
             onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}
             style={{ "--model-menu-bg": token.colorBgElevated, "--model-menu-active": token.colorFillSecondary, "--model-menu-hover": token.colorFillTertiary, "--model-menu-ink": token.colorText, "--model-menu-muted": token.colorTextSecondary, "--model-menu-border": token.colorBorderSecondary } as CSSProperties}>
-            {variant === "assistant" && <div className="channel-model-heading"><Layers2 size={15} aria-hidden /><span>对话模型</span></div>}
+            {variant === "assistant" && <div className="channel-model-heading"><Layers2 size={15} aria-hidden /><span className="min-w-0 truncate" title={selectionLabel}>{selection ? "当前 · " + selectionLabel : "对话模型"}</span></div>}
             <div className="channel-model-rail">
                 {layout === "bubbles" && channels.length ? <div className="channel-model-classic-picker">
                     {channels.find(channel => channel.id === activeChannel)?.icon}
@@ -188,7 +190,9 @@ export function ChannelModelMenu({ label, options, value, disabled, placeholder,
                         </>}
                         <button type="button" role="option" aria-selected={value === option.value} title={option.disabledReason || option.label} disabled={Boolean(option.disabledReason)}
                         onClick={() => { if (option.value !== value) onSelect(option.value); dismiss(); }}>
-                        {option.icon}<span>{option.label}</span>{value === option.value && <Check size={16} aria-hidden />}
+                        {option.icon}<span>{option.label}</span>
+                        {option.statusLabel && <small className="shrink-0 text-xs text-[var(--model-menu-muted)]" title={option.statusHint}>{option.statusLabel}</small>}
+                        {value === option.value && <Check size={16} aria-hidden />}
                     </button></div>)}
                     {!filtered.length && <p role="status">{emptyChannel?.detail || (filter ? "没有匹配的模型" : "暂无可选模型")}</p>}
                 </div>
@@ -199,14 +203,14 @@ export function ChannelModelMenu({ label, options, value, disabled, placeholder,
         </div>}>
         <button type="button" className="channel-model-trigger" data-variant={variant} ref={trigger} role="combobox" aria-label={label} aria-haspopup="dialog"
             aria-expanded={open && !disabled} aria-controls={open ? dialogId : undefined} disabled={disabled || (!channels.length && !onManage && !(value && resetLabel))}
-            title={selection?.label || placeholder} onKeyDown={event => {
+            title={selectionLabel} onKeyDown={event => {
                 if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                     event.preventDefault();
                     if (open) focusSelected(); else changeOpen(true);
                 }
             }}>
             {selection?.icon}
-            <span>{selection?.label || placeholder}</span>
+            <span>{selectionLabel}</span>
             {triggerDetail && <span className="channel-model-trigger-detail" title={`思维强度：${triggerDetail}`}>{triggerDetail}</span>}
             <ChevronDown className="channel-model-chevron" size={14} aria-hidden />
         </button>

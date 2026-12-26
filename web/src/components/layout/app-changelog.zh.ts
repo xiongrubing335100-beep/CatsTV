@@ -1,6 +1,27 @@
 /** 应用内只记录 Cat’s TV 的产品更新。发布流程使用仓库根目录的 CHANGELOG.md。 */
 export const appChangelogZh: { version: string; changes: { title: string; text: string }[] }[] = [
     {
+        version: "v1.0.4",
+        changes: [
+            {
+                title: "第三方 API",
+                text: "可单独测试对话、看图、工具调用和图片生成。手动修正模型类型和接口协议后，重新拉取模型仍会保留这些设置。",
+            },
+            {
+                title: "Super Agent 模型选择",
+                text: "选择模型时可查看服务商和能力测试状态。遇到余额不足、权限或连接问题时，可根据提示切换模型或管理 API。",
+            },
+            {
+                title: "创作团队",
+                text: "Super Agent 和八位子 Agent 换上了新猫咪头像，方便分辨不同角色。",
+            },
+            {
+                title: "画布操作",
+                text: "精简了图片节点的「更多操作」菜单，已锁定的图片仍可解锁。修正了 Windows 上的快捷键提示。",
+            },
+        ],
+    },
+    {
         version: "v1.0.3",
         changes: [
             {

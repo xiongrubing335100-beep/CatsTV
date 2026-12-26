@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { Button as AriaButton, Menu, MenuItem, MenuTrigger, Popover, Separator } from "react-aria-components";
 import { WorkspaceSearchContext } from "@/components/layout/workspace-search-context";
-import { Check, ChevronDown, ChevronUp, Clapperboard, Columns2, CopyPlus, Download, Focus, FolderKanban, FolderPlus, Gauge, History, LayoutGrid, MoreHorizontal, Pencil, Plus, Search, Sparkles, Workflow, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Clapperboard, Columns2, CopyPlus, Download, Focus, FolderKanban, FolderPlus, Gauge, History, LayoutGrid, MoreHorizontal, Pencil, Plus, Search, Workflow, X } from "lucide-react";
 import { App, Button, Dropdown, Tooltip } from "antd";
 
 import { BrandLogoFrame } from "@/components/brand/brand-logo";
@@ -17,6 +17,7 @@ import { loadCanvasProjectForEditing } from "@/services/local-workspace-sync";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { useCanvasThemeStore } from "@/stores/canvas/use-canvas-theme-store";
 import type { CanvasMediaPerformanceMode } from "@/types/canvas";
+import { SuperAgentAvatar } from "./super-agent-avatar";
 
 type CanvasTopBarProps = {
     workspaceNavigation?: boolean;
@@ -423,7 +424,7 @@ export function CanvasTopBar({
                                 type="text"
                                 className="canvas-topbar-action canvas-topbar-agent-button !h-9 !rounded-xl !px-2.5 !font-medium"
                                 style={{ color: theme.node.text, background: assistantOpen ? theme.toolbar.activeBg : undefined }}
-                                icon={<Sparkles className="size-4" />}
+                                icon={<SuperAgentAvatar size={16}/>}
                                 onClick={onToggleAssistant}
                                 aria-label="Agent"
                                 aria-pressed={assistantOpen}
@@ -489,7 +490,7 @@ export function CanvasTopBar({
                                 type="text"
                                 className="canvas-topbar-action canvas-topbar-agent-button !h-10 !rounded-xl !px-2.5 !font-medium"
                                 style={{ color: theme.node.text, background: assistantOpen ? theme.toolbar.activeBg : undefined }}
-                                icon={<Sparkles className="size-4" />}
+                                icon={<SuperAgentAvatar size={16}/>}
                                 onClick={onToggleAssistant}
                                 aria-label="Agent"
                                 aria-pressed={assistantOpen}

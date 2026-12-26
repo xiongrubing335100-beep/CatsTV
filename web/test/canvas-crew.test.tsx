@@ -81,6 +81,17 @@ test("a selected reference uses the crown temporarily, then independent workers 
     expect(teamJobs(team, false).every(job => job.state === "stopped")).toBe(true);
 });
 
+test("crew progress keeps the assigned specialist, even when multiple roles run in parallel", () => {
+    const roles = ["director", "editor", "layout", "generalist"];
+    const team = { status: "running", tasks: roles.map(role =>
+        ({ id: role, title: role, role, status: "running" })) } as GoalTeam;
+    expect(crewRows(teamJobs(team, true)).map(job => job.role)).toEqual(roles);
+    const project = { status: "running", tasks: [
+        { id: "a", kind: "script", status: "running" }, { id: "b", kind: "video", status: "running" },
+    ] } as AssistantGoalProject;
+    expect(projectJobs(project, new Map()).map(job => job.role)).toEqual(["director", "editor"]);
+});
+
 test("a reply is not a completed generation, and a video is never simulated from an image", () => {
     const frame = node("frame", "image", {});
     const film = node("film", "video");

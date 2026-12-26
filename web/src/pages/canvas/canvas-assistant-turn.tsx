@@ -1,3 +1,4 @@
+import { describeModelIssue } from "./assistant-model-issue";
 import { ProjectAgentAvatar } from "@/components/canvas/canvas-agent-avatar";
 import { App, Button } from "antd";
 import { useQuery } from "@tanstack/react-query";
@@ -64,6 +65,8 @@ type Props = {
     scriptProposalFeedback?: Record<string, string>;
     onDismissProposal: (proposalId: string) => void;
     onContinue?: () => void;
+    onSwitchModel?: () => void;
+    onManageModels?: () => void;
     onOpenCodexSettings?: () => void;
     clarificationInput?: {
         references: CanvasResourceReference[];
@@ -134,7 +137,7 @@ export function CanvasAssistantUserMessage({ text, continuationId, nodes }: {
     );
 }
 
-export function CanvasAssistantTurnView({ turn, latest, mediaStage, goalProject: currentGoal, isGoalSummary, readOnly = true, separateDispatch, sourceGoalTeam, canvasId, sessionId, status, handledProposals, proposalFeedback, runningProposalIds, generationDisabled, onLocate, onQuoteReply, onEditSkillPackage, onUndo, undoDisabled, onUndoSpecialist, onRunProposal, onRetryProductionTarget, onRunScriptProposal, runningScriptProposalIds, scriptProposalFeedback, onDismissProposal, onContinue, onOpenCodexSettings, clarificationInput, nodes, onReviseTask, onCheckResults, reasoningOpen, onReasoningOpenChange }: Props) {
+export function CanvasAssistantTurnView({ turn, latest, mediaStage, goalProject: currentGoal, isGoalSummary, readOnly = true, separateDispatch, sourceGoalTeam, canvasId, sessionId, status, handledProposals, proposalFeedback, runningProposalIds, generationDisabled, onLocate, onQuoteReply, onEditSkillPackage, onUndo, undoDisabled, onUndoSpecialist, onRunProposal, onRetryProductionTarget, onRunScriptProposal, runningScriptProposalIds, scriptProposalFeedback, onDismissProposal, onContinue, onSwitchModel, onManageModels, onOpenCodexSettings, clarificationInput, nodes, onReviseTask, onCheckResults, reasoningOpen, onReasoningOpenChange }: Props) {
     const { message } = App.useApp();
     const automaticSummary = Boolean(turn.goalSummaryId || isGoalSummary);
     const relatedGoalId = turn.goalProjectId ?? turn.goalAdjustmentId;
@@ -193,7 +196,9 @@ export function CanvasAssistantTurnView({ turn, latest, mediaStage, goalProject:
         : [];
     const deliveryNodes = !undone ? goalResult?.nodeIds.filter(id => !changedNodeIds.includes(id) &&
         (!nodes || nodes.some(node => node.id === id))) ?? [] : [];
-    const canContinue = Boolean(turn.error && assistantTurnCanContinue(turn.errorReason));
+    const issue = undone ? undefined : describeModelIssue(turn.modelIssue);
+    const canContinue = Boolean(turn.error && !issue && assistantTurnCanContinue(turn.errorReason));
+    const showFailureCard = Boolean(issue) || canContinue;
     // 停下前已经改了画布：保留改动，可在输入框确认后接着做；不自动重发。
     const stoppedWithChanges = Boolean(turn.cancelled && !turn.error && summary && !undone);
     const compactTextResult = Boolean(textTargetId && changedNodeIds.includes(textTargetId) && !turn.error && !turn.cancelled && !undone);
@@ -297,9 +302,14 @@ export function CanvasAssistantTurnView({ turn, latest, mediaStage, goalProject:
                 </div>
             ) : turn.cancelled ? <p className="canvas-assistant-meta">这一条已经停下了。</p> : null}
             {turn.error ? (
-                <div className={canContinue ? "canvas-assistant-incomplete" : "canvas-assistant-feedback"} role="status">
-                    <strong>{canContinue ? "尚未完成" : "这一步没有完成"}</strong>
-                    <span className={canContinue ? undefined : "canvas-assistant-failed"}>{undone ? ASSISTANT_UNDONE_INCOMPLETE_TEXT : agentAssistantFailureText(turn.errorReason ?? undefined, "这一轮没有全部完成，请核对已经落地的改动。")}</span>
+                <div className={showFailureCard ? "canvas-assistant-incomplete" : "canvas-assistant-feedback"} role="status">
+                    <strong>{issue?.title || (canContinue ? "尚未完成" : "这一步没有完成")}</strong>
+                    {issue && turn.modelIssue?.model && <span className="canvas-assistant-meta">本轮模型 · {turn.modelIssue.model}</span>}
+                    <span className={showFailureCard ? undefined : "canvas-assistant-failed"}>{undone ? ASSISTANT_UNDONE_INCOMPLETE_TEXT : issue?.detail || agentAssistantFailureText(turn.errorReason ?? undefined, "这一轮没有全部完成，请核对已经落地的改动。")}</span>
+                    {issue && latest && !readOnly && (onSwitchModel || onManageModels) && <div className="canvas-assistant-card-actions">
+                        {onSwitchModel && <Button size="small" onClick={onSwitchModel}>切换模型</Button>}
+                        {onManageModels && <Button size="small" onClick={onManageModels}>管理 API</Button>}
+                    </div>}
                     {turn.errorReason === "codex_auth_required" && onOpenCodexSettings && !undone &&
                         <Button size="small" onClick={onOpenCodexSettings}>检查 Codex 连接</Button>}
                     {canContinue && onContinue && !undone ? <>

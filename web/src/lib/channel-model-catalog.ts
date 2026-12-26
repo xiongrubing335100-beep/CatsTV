@@ -153,6 +153,10 @@ export function mergeFetchedChannelModelProfiles(channel: ModelChannel, catalog:
     for (const item of catalog) {
         const existing = existingByModel.get(item.id);
         const managed = channel.id === "catstv" || channel.credentialRef === "catstv";
+        if (!managed && existing?.routingSource === "user") {
+            next.push(existing);
+            continue;
+        }
         const mapped = catalogModelMapping(item, { providerNameFallback: isCatsTVCatalogChannel(channel) });
         const catalogVideo = versionedVideoCapability(item.videoCapabilities, item.videoCapabilitiesVersion);
         const catalogImage = item.imageCapabilitiesVersion ? sanitizeServerImageCapability(item.imageCapabilities) : null;
