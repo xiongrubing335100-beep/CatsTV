@@ -21,3 +21,11 @@ test("Canvas delete prioritizes an explicitly selected connection over a stale n
     expect(source).toContain("if (selectedConnectionId) deleteConnection(selectedConnectionId);");
     expect(source).toContain("else if (selectedNodeIdsRef.current.size) deleteNodes(new Set(selectedNodeIdsRef.current));");
 });
+
+test("Canvas duplicate shortcut is wired to the advertised node duplication action", async () => {
+    const keyboard = await Bun.file(new URL("../src/pages/canvas/use-canvas-keyboard.ts", import.meta.url)).text();
+    const actions = await Bun.file(new URL("../src/pages/canvas/use-canvas-project-actions.tsx", import.meta.url)).text();
+    expect(keyboard).toContain('onDuplicateSelectedNodes && isModifierShortcut && !event.altKey && !event.shiftKey && key === "d"');
+    expect(actions).toContain("if (ids.length === 1) duplicateNode(ids[0]);");
+    expect(actions).toContain("else if (ids.length > 1) duplicateNodesByDelta(ids, { x: 36, y: 36 });");
+});

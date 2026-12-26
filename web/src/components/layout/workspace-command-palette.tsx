@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentType } from "react"
 import { useNavigate } from "react-router";
 
 import { Kbd } from "@/components/ui/base/kbd";
+import { formatShortcutLabel } from "@/lib/keyboard-shortcuts";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { cn } from "@/lib/utils";
 
@@ -16,7 +17,7 @@ type PaletteEntry = {
     run?: () => void;
 };
 
-/** 顶栏搜索 / ⌘K 命令面板：按功能开关过滤当前可用页面入口。 */
+/** 顶栏搜索 / ⌘K、Ctrl+K 命令面板：按功能开关过滤当前可用页面入口。 */
 export function WorkspaceCommandPalette({ open, onClose, onOpenAssets, onOpenAgents }: { open: boolean; onClose: () => void; onOpenAssets?: () => void; onOpenAgents: () => void }) {
     const navigate = useNavigate();
     const [query, setQuery] = useState("");
@@ -126,7 +127,7 @@ export function WorkspaceCommandPalette({ open, onClose, onOpenAssets, onOpenAge
                             placeholder="搜索页面或操作…"
                         />
                         <Kbd onClick={onClose} className="hidden shrink-0 cursor-pointer transition-colors hover:bg-surface-hover hover:text-foreground sm:inline-flex">
-                            ⌘K
+                            {formatShortcutLabel("⌘K")}
                         </Kbd>
                         <button
                             type="button"

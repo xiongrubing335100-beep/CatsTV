@@ -141,6 +141,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
                 <div className="app-workspace-main-row flex min-h-0 min-w-0 flex-1 overflow-hidden">
                     {!hideChrome ? (
                         <aside
+                            id="app-workspace-sidebar"
                             aria-label={pathname === "/" || toolsWorkspace ? "工作区工具" : undefined}
                             className={cn(
                                 "app-workspace-sidebar flex h-full shrink-0 flex-col overflow-hidden",
@@ -149,7 +150,6 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
                             )}
                         >
                             <WorkspaceSidebarNav
-                                nativeMac={nativeMac}
                                 collapsed={sidebarCollapsed}
                                 assetsOpen={assetsOpen}
                                 onNavigate={handleNavClick}

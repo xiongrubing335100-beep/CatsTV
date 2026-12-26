@@ -143,7 +143,9 @@ type ShotDrag = { pointer: number; x: number; scroll: number; scale: number; key
 const maxCameras = 24;
 const maxShots = 64;
 const minDragShot = 0.3;
-const zoomHint = markMessages("Ctrl / ⌘ + 滚轮缩放 · Shift + 滚轮横移");
+const zoomHint = markMessages(/Mac|iPhone|iPad|iPod/i.test(typeof navigator === "undefined" ? "" : navigator.platform)
+  ? "⌘ + 滚轮缩放 · Shift + 滚轮横移"
+  : "Ctrl + 滚轮缩放 · Shift + 滚轮横移");
 const maxFolders = 32;
 // ACT: 缩放从整天总览（约每像素百秒）到逐帧（每秒2400像素，1/24秒约100像素）；内容宽度上限按浏览器可承受的DOM宽度给。
 const minZoom = 0.01, maxZoom = 2400;

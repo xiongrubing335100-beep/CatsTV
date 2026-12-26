@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { Button as AriaButton, Menu, MenuItem, MenuTrigger, Popover, Separator } from "react-aria-components";
 import { WorkspaceSearchContext } from "@/components/layout/workspace-search-context";
-import { Check, ChevronDown, ChevronUp, Clapperboard, Columns2, CopyPlus, Download, Focus, FolderKanban, FolderPlus, Gauge, History, LayoutGrid, MoreHorizontal, Pencil, Plus, Search, Workflow, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Clapperboard, Columns2, CopyPlus, Download, Focus, FolderKanban, FolderPlus, Gauge, History, LayoutGrid, MoreHorizontal, Pencil, Plus, Search, Sparkles, Workflow, X } from "lucide-react";
 import { App, Button, Dropdown, Tooltip } from "antd";
 
 import { BrandLogoFrame } from "@/components/brand/brand-logo";
@@ -12,6 +12,7 @@ import type { CanvasShortDramaProgress } from "@/lib/canvas/canvas-short-drama";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { exportCanvasProjectsByIds } from "@/lib/canvas/canvas-export";
 import { resolveWorkspaceExportCanvasIds } from "@/lib/canvas/canvas-workspace-project";
+import { formatShortcutLabel } from "@/lib/keyboard-shortcuts";
 import { loadCanvasProjectForEditing } from "@/services/local-workspace-sync";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { useCanvasThemeStore } from "@/stores/canvas/use-canvas-theme-store";
@@ -25,6 +26,8 @@ type CanvasTopBarProps = {
     providerBalances?: ReactNode;
     versionsOpen: boolean;
     onToggleVersions: () => void;
+    assistantOpen?: boolean;
+    onToggleAssistant?: () => void;
     title: string;
     titleDraft: string;
     isTitleEditing: boolean;
@@ -71,6 +74,8 @@ export function CanvasTopBar({
     providerBalances,
     versionsOpen,
     onToggleVersions,
+    assistantOpen = false,
+    onToggleAssistant,
     title,
     titleDraft,
     isTitleEditing,
@@ -108,7 +113,7 @@ export function CanvasTopBar({
 }: CanvasTopBarProps) {
     const openWorkspaceSearch = useContext(WorkspaceSearchContext);
     const searchAction = workspaceNavigation && openWorkspaceSearch ? (
-        <CanvasTopBarTooltip label="搜索工作区 ⌘K">
+        <CanvasTopBarTooltip label={`搜索工作区 ${formatShortcutLabel("⌘K")}`}>
             <Button type="text" className="canvas-topbar-action"
                 icon={<Search className="size-4" />} aria-label="搜索工作区" onClick={openWorkspaceSearch} />
         </CanvasTopBarTooltip>
@@ -203,7 +208,8 @@ export function CanvasTopBar({
 
     return (
         <>
-            <div className="canvas-topbar pointer-events-none absolute inset-x-0 top-0 z-[var(--z-toolbar)] flex h-[var(--canvas-topbar-h)] items-center justify-between px-2 sm:px-2">
+            <div className="canvas-topbar pointer-events-none absolute inset-x-0 top-0 z-[var(--z-toolbar)] flex h-[var(--canvas-topbar-h)] items-center justify-between px-2 sm:px-2"
+                data-agent-open={assistantOpen ? "true" : undefined}>
                 <div className="pointer-events-none flex items-center gap-2">
                 <div className={`${workspaceNavigation ? "canvas-workbench-breadcrumb" : "canvas-topbar-cluster"} canvas-topbar-project-cluster pointer-events-auto flex min-w-0 items-center gap-2`} style={workspaceNavigation ? undefined : dockStyle}>
                     {workspaceNavigation ? <CanvasSpaceMenu /> : (
@@ -411,6 +417,21 @@ export function CanvasTopBar({
                 <div className={`${workspaceNavigation ? "canvas-workbench-top-actions" : "canvas-topbar-cluster"} canvas-topbar-local-cluster pointer-events-auto hidden items-center gap-1 lg:flex`} style={workspaceNavigation ? undefined : dockStyle}>
                     {providerBalances}
                     {searchAction}
+                    {onToggleAssistant ? (
+                        <CanvasTopBarTooltip label={`Agent（${formatShortcutLabel("⌘J")}）`}>
+                            <Button
+                                type="text"
+                                className="canvas-topbar-action canvas-topbar-agent-button !h-9 !rounded-xl !px-2.5 !font-medium"
+                                style={{ color: theme.node.text, background: assistantOpen ? theme.toolbar.activeBg : undefined }}
+                                icon={<Sparkles className="size-4" />}
+                                onClick={onToggleAssistant}
+                                aria-label="Agent"
+                                aria-pressed={assistantOpen}
+                            >
+                                Agent
+                            </Button>
+                        </CanvasTopBarTooltip>
+                    ) : null}
                     {!libtvChrome ? <CanvasTopBarTooltip label="版本记录"><Button type="text" className="canvas-topbar-action !h-9 !w-9 !min-w-9 !rounded-xl !p-0" style={{ color: theme.node.text, background: versionsOpen ? theme.toolbar.activeBg : undefined }} icon={<History className="size-4" />} onClick={onToggleVersions} aria-label="版本记录" aria-pressed={versionsOpen} /></CanvasTopBarTooltip> : null}
                 </div>
 
@@ -459,6 +480,21 @@ export function CanvasTopBar({
                                 aria-pressed={!shortDramaGuide.collapsed}
                             >
                                 <span className="tabular-nums">{shortDramaGuide.progress.completedCount}/5</span>
+                            </Button>
+                        </CanvasTopBarTooltip>
+                    ) : null}
+                    {onToggleAssistant ? (
+                        <CanvasTopBarTooltip label={`Agent（${formatShortcutLabel("⌘J")}）`}>
+                            <Button
+                                type="text"
+                                className="canvas-topbar-action canvas-topbar-agent-button !h-10 !rounded-xl !px-2.5 !font-medium"
+                                style={{ color: theme.node.text, background: assistantOpen ? theme.toolbar.activeBg : undefined }}
+                                icon={<Sparkles className="size-4" />}
+                                onClick={onToggleAssistant}
+                                aria-label="Agent"
+                                aria-pressed={assistantOpen}
+                            >
+                                <span className="sr-only">Agent</span>
                             </Button>
                         </CanvasTopBarTooltip>
                     ) : null}

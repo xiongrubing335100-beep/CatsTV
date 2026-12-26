@@ -7,6 +7,7 @@ import { aceternityMotion } from "@/lib/aceternity-motion";
 import { canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { subscribeCanvasViewportPreview } from "@/lib/canvas/canvas-live-viewport";
+import { shortcutModifier } from "@/lib/keyboard-shortcuts";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 
 type CanvasZoomControlsProps = {
@@ -33,6 +34,7 @@ const QUICK_ZOOM_LEVELS = [0.5, 1, 8] as const;
 
 export function CanvasZoomControls({ scale, onScaleChange, onFitContent, onAutoArrange, snapToGrid, onSnapToGridChange, showConnections, onToggleConnections, isMiniMapOpen, onToggleMiniMap, containerRef, libtvChrome = false, compact = false }: CanvasZoomControlsProps) {
     const theme = canvasThemes[useActiveTheme()];
+    const modifier = shortcutModifier();
     const rootRef = useRef<HTMLDivElement>(null);
     const liveScaleRef = useRef(scale);
     const lastPercentRef = useRef("");
@@ -192,13 +194,13 @@ export function CanvasZoomControls({ scale, onScaleChange, onFitContent, onAutoA
 
                         <div className="canvas-zoom-menu-actions">
                             <button type="button" onClick={() => runMenuAction(() => commitScale(liveScaleRef.current + ZOOM_STEP))}>
-                                <span>放大</span><span className="canvas-zoom-shortcut" aria-hidden><kbd>⌘</kbd><span>＋</span></span>
+                                <span>放大</span><span className="canvas-zoom-shortcut" aria-hidden><kbd>{modifier}</kbd><span>＋</span></span>
                             </button>
                             <button type="button" onClick={() => runMenuAction(() => commitScale(liveScaleRef.current - ZOOM_STEP))}>
-                                <span>缩小</span><span className="canvas-zoom-shortcut" aria-hidden><kbd>⌘</kbd><span>−</span></span>
+                                <span>缩小</span><span className="canvas-zoom-shortcut" aria-hidden><kbd>{modifier}</kbd><span>−</span></span>
                             </button>
                             <button type="button" onClick={() => runMenuAction(onFitContent)}>
-                                <span>适合屏幕</span><span className="canvas-zoom-shortcut" aria-hidden><kbd>⌘</kbd><span>0</span></span>
+                                <span>适合屏幕</span><span className="canvas-zoom-shortcut" aria-hidden><kbd>{modifier}</kbd><span>0</span></span>
                             </button>
                         </div>
 
@@ -216,16 +218,16 @@ export function CanvasZoomControls({ scale, onScaleChange, onFitContent, onAutoA
             </AnimatePresence>
 
             {compact ? <div className="canvas-workbench-zoom" role="group" aria-label="画布视图控制">
-                <button type="button" aria-label="缩小画布" title="缩小" onClick={() => commitScale(liveScaleRef.current - ZOOM_STEP)}>
+                <button type="button" aria-label="缩小画布" data-tooltip="缩小" onClick={() => commitScale(liveScaleRef.current - ZOOM_STEP)}>
                     <Minus size={15} aria-hidden="true" />
                 </button>
-                <button type="button" aria-label="缩放画布" title="缩放画布" aria-haspopup="dialog" aria-expanded={precisionOpen} onClick={() => setPrecisionOpen(value => !value)}>
+                <button type="button" aria-label="缩放画布" data-tooltip="输入缩放比例" aria-haspopup="dialog" aria-expanded={precisionOpen} onClick={() => setPrecisionOpen(value => !value)}>
                     {percentLabel}
                 </button>
-                <button type="button" aria-label="放大画布" title="放大" onClick={() => commitScale(liveScaleRef.current + ZOOM_STEP)}>
+                <button type="button" aria-label="放大画布" data-tooltip="放大" onClick={() => commitScale(liveScaleRef.current + ZOOM_STEP)}>
                     <Plus size={15} aria-hidden="true" />
                 </button>
-                <button type="button" className="canvas-workbench-fit" aria-label="适合屏幕" title="适合屏幕" onClick={onFitContent}>
+                <button type="button" className="canvas-workbench-fit" aria-label="适合屏幕" data-tooltip="适合屏幕" onClick={onFitContent}>
                     <Focus size={16} aria-hidden="true" />
                 </button>
             </div> : <FloatingDock

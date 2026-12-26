@@ -17,6 +17,22 @@ test("CanvasTopBar keeps sync status visible in the compact chrome without redun
     expect(html).toContain("已保存在本地");
 });
 
+test("CanvasTopBar exposes the Agent toggle in both desktop and compact operation clusters", () => {
+    const noop = () => {};
+    const html = renderToStaticMarkup(<CanvasTopBar
+        syncStatus={<button>已保存在本地</button>}
+        workspaceView="workflow" onWorkspaceViewChange={noop} versionsOpen={false} onToggleVersions={noop}
+        assistantOpen onToggleAssistant={noop}
+        title="未命名工作区" titleDraft="未命名工作区" isTitleEditing={false} onTitleDraftChange={noop} onStartTitleEditing={noop} onFinishTitleEditing={noop} onCancelTitleEditing={noop}
+        canUndo={false} canRedo={false} onCreateCanvas={noop} onDeleteProject={noop} onSave={noop} onForceSave={noop} onImportImage={noop} onImportLibTV={noop} onImportTapNow={noop} onUndo={noop} onRedo={noop}
+        shortcutRequestNonce={0} mediaPerformanceMode="auto" onMediaPerformanceModeChange={noop} onOpenSearch={noop} onEnterFocusMode={noop}
+    />);
+
+    expect(html.match(/aria-label="Agent"/g)).toHaveLength(2);
+    expect(html.match(/aria-pressed="true"/g)).toHaveLength(2);
+    expect(html).toContain('data-agent-open="true"');
+});
+
 test("CanvasTopBar caps and truncates long canvas switch labels with tooltip while preserving compact short labels", () => {
     const noop = () => {};
     const longCanvasTitle = "v241首帧渲染验收长标题测试";

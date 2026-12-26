@@ -33,6 +33,7 @@ import { SpotlightSurface } from "@/components/ui/aceternity/spotlight-surface";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { canvasNodeAssetCategory } from "@/lib/canvas/canvas-node-asset";
 import { isCanvasFolderNode, isFrameNode } from "@/lib/canvas/canvas-frame";
+import { formatShortcutLabel } from "@/lib/keyboard-shortcuts";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { CanvasNodeType, type CanvasNodeData, type CanvasNodeTypeId, type CanvasWorkspaceMode, type ContextMenuState, type Position } from "@/types/canvas";
@@ -464,7 +465,8 @@ function MenuButton({
     return (
         <button
             type="button"
-            className="canvas-menu-item group flex min-h-9 w-full items-center gap-2 rounded-lg border border-transparent px-1.5 py-1 text-left outline-none enabled:hover:border-black/10 enabled:hover:bg-black/5 focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-35 dark:enabled:hover:border-white/10 dark:enabled:hover:bg-white/8"
+            className="canvas-menu-item group flex min-h-9 w-full items-center gap-2 rounded-lg border border-transparent px-1.5 py-1 text-left outline-none enabled:hover:border-black/15 enabled:hover:bg-black/8 focus-visible:border-black/15 focus-visible:bg-black/8 focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-35 dark:enabled:hover:border-white/15 dark:enabled:hover:bg-white/10 dark:focus-visible:border-white/15 dark:focus-visible:bg-white/10"
+            data-danger={danger || undefined}
             style={{ color, background: active ? theme.toolbar.activeBg : undefined, "--tw-ring-color": theme.node.muted } as CSSProperties}
             disabled={disabled}
             onClick={onClick}
@@ -490,7 +492,7 @@ function MenuButton({
                     </span>
                 ) : null}
             </span>
-            {shortcut ? <span className="shrink-0 text-[var(--fs-micro)] opacity-38">{shortcut}</span> : null}
+            {shortcut ? <span className="shrink-0 text-[var(--fs-micro)] opacity-38">{formatShortcutLabel(shortcut)}</span> : null}
             {chevron ? <ChevronRight className="size-3 shrink-0 opacity-45" /> : null}
         </button>
     );

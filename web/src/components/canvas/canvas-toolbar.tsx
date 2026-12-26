@@ -342,7 +342,7 @@ export function CanvasToolbar({
     };
     const createDock = assistantLauncher ? <div className={`canvas-workbench-create${workbench ? "" : " canvas-workbench-create--stacked"}`}>
         {assistantLauncher}
-        <button ref={addButtonRef} type="button" className="canvas-workbench-add" aria-label="添加节点" aria-expanded={addOpen} onClick={handlers.onToggleAddPanel}>
+        <button ref={addButtonRef} type="button" className="canvas-workbench-add" aria-label="添加节点" data-tooltip="添加节点" aria-expanded={addOpen} onClick={handlers.onToggleAddPanel}>
             {addOpen ? <X size={17} strokeWidth={2.2} aria-hidden /> : <Plus size={19} aria-hidden />}
         </button>
     </div> : null;
@@ -425,16 +425,16 @@ export function CanvasToolbar({
             {workbench ? <>
                 {createDock}
                 <div className="canvas-workbench-utilities" role="group" aria-label="画布工具">
-                    <button type="button" aria-label="切换小地图" title="小地图" aria-pressed={workbench.isMiniMapOpen} onClick={workbench.onToggleMiniMap}>
+                    <button type="button" aria-label="切换小地图" data-tooltip="小地图" aria-pressed={workbench.isMiniMapOpen} onClick={workbench.onToggleMiniMap}>
                         <Map size={16} aria-hidden="true" />
                     </button>
-                    <Dropdown trigger={["click"]} placement="topRight" menu={{ items: preferenceItems }} onOpenChange={open => {
+                    <Dropdown trigger={["click"]} placement="topRight" classNames={{ root: "canvas-workbench-preference-menu" }} menu={{ items: preferenceItems }} onOpenChange={open => {
                         if (!open) return;
                         setAddOpen(false);
                         setAppearanceOpen(false);
                         setShortcutsOpen(false);
                     }}>
-                        <button ref={preferencesButtonRef} type="button" aria-label="画布设置" title="画布设置" aria-haspopup="menu">
+                        <button ref={preferencesButtonRef} type="button" aria-label="画布设置" data-tooltip="画布设置" aria-haspopup="menu">
                             <SlidersHorizontal size={16} aria-hidden="true" />
                         </button>
                     </Dropdown>

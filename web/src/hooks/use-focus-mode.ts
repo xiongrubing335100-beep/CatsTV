@@ -2,12 +2,14 @@ import { useCallback, useState } from "react";
 
 const FOCUS_MODE_KEY = "canvas-focus-mode-v2";
 
-// 默认策略：小屏首次进入时自动沉浸；用户显式退出后必须保持退出，
-// 否则小屏条件会立刻把顶栏和“新建画布”入口重新隐藏。
+// 专注模式是用户的显式选择。Windows 高 DPI 或较窄窗口不应被当成手机
+// 自动沉浸，否则顶栏工具、Agent 入口和底部输入区会一起消失。
 function readInitialPreference(): boolean {
-    const stored = window.localStorage.getItem(FOCUS_MODE_KEY);
-    if (stored !== null) return stored === "true";
-    return window.innerWidth < 1024;
+    try {
+        return window.localStorage.getItem(FOCUS_MODE_KEY) === "true";
+    } catch {
+        return false;
+    }
 }
 
 export function useFocusMode() {

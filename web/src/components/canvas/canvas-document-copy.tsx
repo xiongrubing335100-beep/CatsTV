@@ -19,7 +19,7 @@ export function CanvasDocumentCopy({ getDocument, className }: Props) {
     };
 
     return (
-        <button type="button" className={className} title="复制全文，保留排版" aria-label="复制全文" onClick={() => void copy()}>
+        <button type="button" className={className} title="复制全文，保留排版" aria-label="复制全文" data-tooltip="复制全文" onClick={() => void copy()}>
             <Copy />
         </button>
     );

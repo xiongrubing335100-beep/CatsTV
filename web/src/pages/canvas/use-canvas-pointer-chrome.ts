@@ -98,7 +98,7 @@ export function useCanvasNodeToolbarHover({
         toolbarHideTimerRef.current = setTimeout(() => {
             pageUi.getState().setToolbarNodeId(null);
             toolbarHideTimerRef.current = null;
-        }, 120);
+        }, 280);
     }, [pageUi, projectId]);
 
     useEffect(() => () => {

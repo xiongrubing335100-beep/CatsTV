@@ -1,29 +1,109 @@
 .canvas-node-toolbar > [role="toolbar"] {
-    border-radius: 999px;
-    height: 48px;
-    padding: 5px 9px;
-    gap: 5px;
-    background: color-mix(in srgb, var(--background, #121212) 94%, currentColor) !important;
-    box-shadow: inset 0 0 0 1px #9993, 0 2px 6px #0001 !important;
-    overflow-x: auto;
+    border-radius: 14px;
+    height: 46px;
+    padding: 5px 7px;
+    gap: 3px;
+    background: color-mix(in srgb, var(--background, #121212) 95%, currentColor) !important;
+    box-shadow:
+        inset 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent),
+        0 12px 32px rgb(0 0 0 / 28%),
+        0 2px 6px rgb(0 0 0 / 20%) !important;
+    overflow: visible;
     scrollbar-width: none;
 }
 .canvas-node-toolbar [role="toolbar"] .aceternity-dock-command {
-    width: 37px;
-    height: 37px;
-    border-radius: 50%;
+    position: relative;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
     padding: 0;
     display: inline-grid;
     place-items: center;
     flex-shrink: 0;
     cursor: pointer;
+    background: transparent;
+    color: inherit;
+    opacity: 0.76;
+    box-shadow: none;
+    transition:
+        opacity 120ms ease,
+        background-color 120ms ease,
+        color 120ms ease,
+        box-shadow 120ms ease,
+        transform 90ms ease;
 }
-.canvas-node-toolbar .aceternity-dock-command:is(:hover,:focus-visible,[aria-expanded=true],[aria-pressed=true]) {
-    background: color-mix(in srgb,currentColor 14%,transparent);
+.canvas-node-toolbar [role="toolbar"] .aceternity-dock-command:not(:disabled):hover {
+    opacity: 1;
+    background: color-mix(in srgb, currentColor 15%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 15%, transparent);
+}
+.canvas-node-toolbar [role="toolbar"] .aceternity-dock-command:is(:focus-visible,[aria-expanded=true],[aria-pressed=true]) {
+    opacity: 1;
+    background: color-mix(in srgb, currentColor 18%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 22%, transparent);
+}
+.canvas-node-toolbar [role="toolbar"] .aceternity-dock-command:focus-visible {
+    outline: 2px solid color-mix(in srgb, currentColor 55%, transparent);
+    outline-offset: -2px;
+}
+.canvas-node-toolbar [role="toolbar"] .aceternity-dock-command:not(:disabled):active {
+    transform: scale(0.94);
+    background: color-mix(in srgb, currentColor 22%, transparent);
 }
 .canvas-node-toolbar .aceternity-dock-command:has(svg) > :is(span:not(:first-child),svg:not(:first-child)) { display: none; }
-.canvas-node-toolbar .aceternity-dock-command :is(span:has(svg),svg) { width: 18px; height: 18px; stroke-width: 1.9; }
+.canvas-node-toolbar .aceternity-dock-command :is(span:has(svg),svg) {
+    display: block;
+    flex: none;
+    width: 18px;
+    height: 18px;
+    stroke: currentColor;
+    stroke-width: 1.9;
+}
 .canvas-node-toolbar .aceternity-dock-command:not(:has(svg)) { width:auto; padding-inline:8px; }
+
+/* Node toolbar labels use an in-place hint instead of the delayed native title. */
+.canvas-node-toolbar [role="toolbar"] .aceternity-dock-command[data-tooltip]::after {
+    position: absolute;
+    z-index: var(--dock-tooltip-z, 140);
+    bottom: calc(100% + 10px);
+    left: 50%;
+    padding: 5px 8px;
+    border: 1px solid var(--menu-border, rgb(255 255 255 / 12%));
+    border-radius: 8px;
+    background: var(--popover, #222222);
+    color: var(--popover-foreground, #ffffff);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 32%);
+    content: attr(data-tooltip);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 16px;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transform: translate(-50%, 3px);
+    transition:
+        opacity 120ms ease,
+        transform 120ms ease,
+        visibility 0s linear 120ms;
+}
+.canvas-node-toolbar [role="toolbar"] .aceternity-dock-command[data-tooltip]:not(:disabled):not([aria-expanded="true"]):hover::after,
+.canvas-node-toolbar [role="toolbar"] .aceternity-dock-command[data-tooltip]:focus-visible::after {
+    opacity: 1;
+    visibility: visible;
+    transform: translate(-50%, 0);
+    transition-delay: 280ms, 280ms, 0s;
+}
+
+@media (max-width: 768px) {
+    .canvas-node-toolbar > [role="toolbar"] {
+        overflow-x: auto;
+    }
+
+    .canvas-node-toolbar [role="toolbar"] .aceternity-dock-command[data-tooltip]::after {
+        display: none;
+    }
+}
 .canvas-node-quiet-starter .canvas-node-starter-center { gap: 3px; }
 .canvas-node-quiet-starter .canvas-node-starter-center > .canvas-team-avatar { --sprite-size:clamp(18px,9cqi,28px); margin-bottom:8px; }
 @container (height < 132px) {
@@ -57,13 +137,84 @@
     font-weight: 500;
 }
 
-.canvas-node-toolbar .node-tool-divider { height:20px; width:1px; flex:none; background:currentColor; opacity:.13; margin-inline:1px; }
-.canvas-node-toolbar .aceternity-dock-command:disabled { opacity:.36; cursor:default; }
+.canvas-node-toolbar .node-tool-divider { height:20px; width:1px; flex:none; background:currentColor; opacity:.13; margin-inline:2px; }
+.canvas-node-toolbar .aceternity-dock-command:disabled { opacity:.28; cursor:default; }
 .node-element .canvas-node-external-header .canvas-node-title-type-icon { width:13px; height:13px; }
 .node-element .canvas-node-external-header .canvas-node-title-text { font-size:13px; font-weight:500; letter-spacing:.01em; line-height:20px; }
 .node-element .canvas-node-external-header:not(:hover,:focus-within) .canvas-node-title-edit-icon { opacity:0; }
 .canvas-node-composer--in-card :is(textarea,[contenteditable=true]) { font-size:18px; line-height:1.48; font-weight:500; }
-.canvas-node-toolbar-menu { max-height:min(62vh, 560px); overflow:auto; }
+.canvas-node-toolbar-menu {
+    min-width: 208px;
+    max-height: min(68vh, 620px);
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding: 6px;
+    scrollbar-color: color-mix(in srgb, var(--popover-foreground) 28%, transparent) transparent;
+    scrollbar-width: thin;
+}
+.canvas-node-toolbar-menu .ant-dropdown-menu {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent !important;
+}
+.canvas-node-toolbar-menu .ant-dropdown-menu-item,
+.canvas-node-toolbar-menu .ant-dropdown-menu-submenu-title {
+    min-height: 34px;
+    padding: 6px 8px !important;
+    border-radius: 8px !important;
+    background-color: transparent !important;
+    color: var(--popover-foreground) !important;
+    font-size: 13px;
+    font-weight: 450;
+    line-height: 20px;
+    transition:
+        background-color 110ms ease,
+        color 110ms ease;
+}
+.canvas-node-toolbar-menu .ant-dropdown-menu-item-icon {
+    display: inline-flex;
+    width: 16px;
+    min-width: 16px;
+    height: 16px;
+    flex: 0 0 16px;
+    margin-inline-end: 8px !important;
+    align-items: center;
+    justify-content: center;
+    color: currentColor;
+    opacity: 0.74;
+    transition: opacity 110ms ease;
+}
+.canvas-node-toolbar-menu .ant-dropdown-menu-item-icon svg {
+    display: block;
+    width: 16px !important;
+    height: 16px !important;
+}
+.canvas-node-toolbar-menu .ant-dropdown-menu > :is(.ant-dropdown-menu-item, .ant-dropdown-menu-submenu) + :is(.ant-dropdown-menu-item, .ant-dropdown-menu-submenu) {
+    margin-block-start: 2px;
+}
+.canvas-node-toolbar-menu .ant-dropdown-menu-item:not(.ant-dropdown-menu-item-disabled):is(:hover, :focus-visible),
+.canvas-node-toolbar-menu .ant-dropdown-menu-submenu-title:not(.ant-dropdown-menu-submenu-title-disabled):is(:hover, :focus-visible) {
+    background-color: color-mix(in srgb, var(--popover-foreground) 11%, var(--popover)) !important;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--popover-foreground) 5%, transparent);
+}
+.canvas-node-toolbar-menu .ant-dropdown-menu-item:not(.ant-dropdown-menu-item-disabled):is(:hover, :focus-visible) .ant-dropdown-menu-item-icon {
+    opacity: 1;
+}
+.canvas-node-toolbar-menu .ant-dropdown-menu-item-danger:not(.ant-dropdown-menu-item-disabled) {
+    color: var(--destructive) !important;
+}
+.canvas-node-toolbar-menu .ant-dropdown-menu-item-danger:not(.ant-dropdown-menu-item-disabled):is(:hover, :focus-visible) {
+    background-color: color-mix(in srgb, var(--destructive) 14%, transparent) !important;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--destructive) 18%, transparent);
+}
+.canvas-node-toolbar-menu .ant-dropdown-menu-item:not(.ant-dropdown-menu-item-disabled):active {
+    background-color: color-mix(in srgb, var(--popover-foreground) 15%, var(--popover)) !important;
+}
+.canvas-node-toolbar-menu .ant-dropdown-menu-item-divider {
+    margin: 5px 6px !important;
+    background-color: color-mix(in srgb, var(--popover-foreground) 10%, transparent) !important;
+}
 
 .node-element .canvas-node-shell .canvas-variant-count { font-size:calc(14px * var(--canvas-node-density,1)); line-height:1.3; }
 .node-element .canvas-variant-strip button { width:calc(36px * var(--canvas-node-density,1)); height:calc(36px * var(--canvas-node-density,1)); }

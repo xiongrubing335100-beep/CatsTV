@@ -795,6 +795,8 @@ function InfiniteCanvasPage({ chat }: { chat: boolean }) {
                                     onDuplicateProject={projectMenu.duplicateCurrentProject}
                                     versionsOpen={versions.open}
                                     onToggleVersions={toggleVersions}
+                                    assistantOpen={assistantVisible}
+                                    onToggleAssistant={internalAssistantEnabled ? toggleAssistant : undefined}
                                     // LibTV 的画布工作区使用“未命名工作区”作为首屏默认标题；
                                     // 项目库仍保留“未命名项目”，因此只在画布顶栏做显示层映射。
                                     title={workspaceProject?.title === "未命名项目" || !workspaceProject?.title ? "未命名工作区" : workspaceProject.title}

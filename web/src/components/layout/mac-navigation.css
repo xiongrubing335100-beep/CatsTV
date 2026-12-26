@@ -1,14 +1,18 @@
 .mac-navigation {
-    --wails-draggable: drag;
     display: flex;
     flex: none;
     align-items: center;
     gap: 2px;
-    padding: 8px 9px 8px 88px;
+    height: 40px;
+    padding: 6px 10px 6px 12px;
     color: var(--user-ink);
 }
+.mac-workspace .mac-navigation {
+    --wails-draggable: drag;
+    height: auto;
+    padding: 8px 9px 8px 88px;
+}
 .mac-navigation button {
-    --wails-draggable: no-drag;
     display: grid;
     place-items: center;
     width: 28px;
@@ -16,11 +20,13 @@
     border-radius: 7px;
     opacity: .68;
 }
+.mac-workspace .mac-navigation button { --wails-draggable: no-drag; }
 .mac-navigation button:first-child { margin-right: auto; }
 .mac-navigation button:disabled { opacity: .22; }
 .mac-navigation button:enabled:hover { background: color-mix(in srgb, currentColor 9%, transparent); opacity: 1; }
-.is-collapsed > .mac-navigation { padding: 42px 0 0; flex-direction: column; }
+.is-collapsed > .mac-navigation { height: auto; padding: 6px 0 0; flex-direction: column; }
 .is-collapsed > .mac-navigation button:first-child { margin-right: 0; }
+.mac-workspace .is-collapsed > .mac-navigation { padding-top: 42px; }
 @media (max-width: 1023px) {
     .mac-workspace .app-workspace-stage { padding-top: 44px; }
     .mac-workspace .app-workspace-stage::before { content: ""; position: absolute; inset: 0 0 auto; height: 44px; --wails-draggable: drag; }

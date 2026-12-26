@@ -24,6 +24,7 @@ import { EditorStoreProvider } from "@/components/editor/editor-context";
 import { createEditorStore } from "@/stores/editor/editor-store";
 import { registerDesktopUpdatePreparation } from "@/services/desktop-update-preparation";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
+import { formatShortcutLabel } from "@/lib/keyboard-shortcuts";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { normalizeTimelineProject } from "@/lib/timeline/timeline-tracks";
 import { formatTimelineTime } from "@/lib/timeline/timeline-view";
@@ -222,7 +223,7 @@ function EditorStatusBar({ projectName }: { projectName: string }) {
             <span>片段 {clipCount}</span>
             <span>轨道 {trackCount}</span>
             <div className="flex-1" />
-            <span className="hidden sm:inline">⌘Z 撤销 · ⇧⌘Z 重做 · 拖拽移动 / 边缘裁剪片段</span>
+            <span className="hidden sm:inline">{formatShortcutLabel("⌘Z")} 撤销 · {formatShortcutLabel("⇧⌘Z")} 重做 · 拖拽移动 / 边缘裁剪片段</span>
         </footer>
     );
 }

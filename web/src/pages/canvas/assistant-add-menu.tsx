@@ -1,6 +1,7 @@
 import { App, Dropdown, Modal, type MenuProps } from "antd";
 import { ChevronRight, FolderPlus, LayoutGrid, Paperclip, Plus, Puzzle, Scissors, SquareMousePointer, Video } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { assistantCaptureShortcutLabel, matchesAssistantCaptureShortcut } from "@/lib/assistant-capture-shortcuts";
 import { attachmentKind } from "@/services/assistant-attachments";
 import type { useAssistantCapture } from "./use-assistant-capture";
 
@@ -41,7 +42,7 @@ export function AssistantAddMenu({ disabled, onFiles, onOpenSkills, skillsOpen, 
     const [open, setOpen] = useState(false);
     const noRoom = !onFiles || capacity < 1;
     const shortcut = useEffectEvent((event: KeyboardEvent) => {
-        if (event.repeat || !event.metaKey || !event.ctrlKey || !event.shiftKey || event.altKey || event.defaultPrevented) return;
+        if (event.repeat || !matchesAssistantCaptureShortcut(event) || event.defaultPrevented) return;
         if (event.code !== "KeyA" && event.code !== "KeyR") return;
         const video = event.code === "KeyR";
         if (video && capture.recording) capture.stopRecording();
@@ -60,8 +61,8 @@ export function AssistantAddMenu({ disabled, onFiles, onOpenSkills, skillsOpen, 
     const items: MenuProps["items"] = [
         { key: "pick", label: "从画布添加", icon: <SquareMousePointer/>, disabled: !onOpenReferences, onClick: onOpenReferences },
         { key: "file", label: "上传附件", icon: <Paperclip/>, disabled: noRoom, onClick: () => fileInput.current?.click() },
-        { key: "shot", label: <>截图<kbd>⌃⇧⌘A</kbd></>, icon: <Scissors/>, disabled: noRoom || !capture.supported, onClick: capture.screenshot },
-        { key: "record", label: <>录屏<kbd>⌃⇧⌘R</kbd></>, icon: <Video/>, disabled: noRoom || !capture.recordingSupported, onClick: capture.startRecording },
+        { key: "shot", label: <>截图<kbd>{assistantCaptureShortcutLabel("screenshot")}</kbd></>, icon: <Scissors/>, disabled: noRoom || !capture.supported, onClick: capture.screenshot },
+        { key: "record", label: <>录屏<kbd>{assistantCaptureShortcutLabel("recording")}</kbd></>, icon: <Video/>, disabled: noRoom || !capture.recordingSupported, onClick: capture.startRecording },
         { key: "folder", label: "添加本地文件夹", icon: <FolderPlus/>, disabled: noRoom, onClick: () => folderInput.current?.click() },
         { type: "divider" },
         { key: "skills", label: <>技能<ChevronRight size={13} aria-hidden="true"/></>, icon: <Puzzle/>, disabled: !onOpenSkills, onClick: onOpenSkills },

@@ -30,6 +30,7 @@ type UseCanvasKeyboardOptions = {
     pasteCopiedNodes: () => boolean;
     restoreCopiedNodesFromText: (value: string) => boolean;
     shouldPreferCopiedNodes: () => boolean;
+    onDuplicateSelectedNodes?: () => void;
     pasteSystemClipboard: (position?: undefined, clipboardEvent?: ClipboardEvent | null) => Promise<boolean> | boolean;
     deleteNodes: (ids: Set<string>) => void;
     deleteConnection: (connectionId: string) => void;
@@ -93,6 +94,7 @@ export function useCanvasKeyboard({
     pasteCopiedNodes,
     restoreCopiedNodesFromText,
     shouldPreferCopiedNodes,
+    onDuplicateSelectedNodes,
     pasteSystemClipboard,
     deleteNodes,
     deleteConnection,
@@ -169,6 +171,13 @@ export function useCanvasKeyboard({
             // 画布控件上的普通快捷键交给控件自己；但复制/粘贴属于画布，不能因为
             // 焦点停在控件按钮上就被吞掉。
             if (!isClipboardShortcut && target?.closest("[data-canvas-no-zoom]")) return;
+            if (onDuplicateSelectedNodes && isModifierShortcut && !event.altKey && !event.shiftKey && key === "d") {
+                if (target?.closest(".ant-modal-wrap, .ant-dropdown, .ant-popover")) return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (!event.repeat) onDuplicateSelectedNodes();
+                return;
+            }
             const createCommand = getCanvasCreateCommand(event);
             if (createCommand && onCreateShortcut) {
                 const controls = "input, button, a, [data-canvas-no-zoom], [role='menu'], [role='listbox'], [role='switch'], [role='slider']";

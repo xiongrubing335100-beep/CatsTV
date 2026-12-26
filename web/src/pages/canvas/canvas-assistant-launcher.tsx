@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { CanvasResourceMentionTextarea } from "@/components/canvas/canvas-resource-mention-textarea";
 import { assetLibraryQueryKey, assetPickerQueryKey } from "@/components/assets/asset-view-session";
 import { appQueryClient } from "@/lib/query-client";
+import { formatShortcutLabel } from "@/lib/keyboard-shortcuts";
 import { canvasResourceDisplayName, canvasResourceMentionToken, canvasSkillMentionToken, referencedAssetIdsInPrompt, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { listAddedSkills, type Skill } from "@/services/api/skills";
 import type { AssistantAttachment } from "@/services/api/agent-assistant";
@@ -287,7 +288,7 @@ export function CanvasAssistantLauncher({ mediaEditor, hideAgent, value, onChang
     if (mediaEditor || hideAgent) return composer;
     return <>
         <button className="super-agent-launch" data-canvas-no-zoom type="button" aria-label="打开 Super Agent"
-            title="Super Agent（⌘ / Ctrl + J）" onClick={onOpen}>
+            title={`Super Agent（${formatShortcutLabel("⌘J")}）`} onClick={onOpen}>
             <SuperAgentAvatar size={32} working={assistant.streaming || assistant.awaitingReceipt} />
         </button>
         {composer}

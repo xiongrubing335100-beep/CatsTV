@@ -170,7 +170,7 @@ export function Minimap({ nodes, viewport, viewportSize, canvasContainerRef, onV
                     return (
                         <div
                             key={node.id}
-                            className="absolute rounded-[1px]"
+                            className="group absolute rounded-[1px]"
                             style={{
                                 left: pos.x,
                                 top: pos.y,
@@ -198,7 +198,7 @@ export function Minimap({ nodes, viewport, viewportSize, canvasContainerRef, onV
                             <span
                                 title={nodeLabel}
                                 aria-label={nodeLabel}
-                                className="pointer-events-none absolute left-0 top-0 z-[1] max-w-[7.5rem] -translate-y-1/2 truncate whitespace-nowrap rounded-[2px] border px-1 py-px text-[9px] font-medium leading-[1.15] shadow-sm"
+                                className="pointer-events-none absolute left-0 top-0 z-[1] max-w-[7.5rem] -translate-y-1/2 truncate whitespace-nowrap rounded-[2px] border px-1 py-px text-[9px] font-medium leading-[1.15] opacity-0 shadow-sm transition-opacity duration-150 group-hover:opacity-100"
                                 style={{ color: theme.node.text, background: theme.toolbar.panel, borderColor: theme.toolbar.border }}
                             >
                                 {nodeLabel}

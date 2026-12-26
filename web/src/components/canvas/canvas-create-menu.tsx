@@ -4,6 +4,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { isTextEditableTarget } from "@/lib/backspace-navigation-guard";
 import { hasCanvasKeyboardHost } from "@/lib/canvas/canvas-keyboard-scope";
 import { CANVAS_CREATE_SHORTCUTS, getCanvasCreateCommand } from "@/lib/canvas/canvas-shortcuts";
+import { formatShortcutLabel } from "@/lib/keyboard-shortcuts";
 import { CanvasNodeType } from "@/types/canvas";
 import "./canvas-create-menu.css";
 
@@ -52,7 +53,7 @@ const nodeItems = [
     { id: CanvasNodeType.Audio, label: "音频", icon: <Radio />, hint: "配乐、音效、配音" },
     { id: CanvasNodeType.Sequence, label: "序列", icon: <SequenceIcon />, hint: "编排图片、视频和音频" },
     { id: CanvasNodeType.Director, label: "3D 导演台", icon: <Box />, hint: "场景、演员、机位" },
-    { id: CanvasNodeType.Previs, label: "AI 白模预演", icon: <Boxes />, hint: "P1 · 表演、摄影与复核" },
+    { id: CanvasNodeType.Previs, label: "AI 白模预演", icon: <Boxes />, hint: "表演、摄影与复核" },
 ] as const;
 const uploadItem = { id: "upload", label: "上传", icon: <Upload />, shortcut: CANVAS_CREATE_SHORTCUTS.upload } as const;
 
@@ -98,16 +99,15 @@ export function CanvasCreateMenu({ onChoose, canvas, withUpload }: MenuProps) {
     }, [onChoose]);
 
     if (canvas) {
-        const mac = typeof navigator === "undefined" || /Mac|iPhone|iPad/.test(navigator.platform);
         return (
             <div ref={list} className="canvas-quick-list" role="group" aria-label="画布操作" data-variant="actions">
                 <CanvasMenuRow {...uploadItem} onClick={() => onChoose("upload")} />
                 <CanvasMenuRow label="添加节点" icon={<Plus />} onClick={canvas.onAdd} />
                 <hr />
-                <CanvasMenuRow label="撤销" icon={<Undo2 />} shortcut={mac ? "⌘Z" : "Ctrl+Z"} disabled={!canvas.canUndo} onClick={canvas.onUndo} />
-                <CanvasMenuRow label="重做" icon={<Redo2 />} shortcut={mac ? "⇧⌘Z" : "Ctrl+Shift+Z"} disabled={!canvas.canRedo} onClick={canvas.onRedo} />
+                <CanvasMenuRow label="撤销" icon={<Undo2 />} shortcut={formatShortcutLabel("⌘Z")} disabled={!canvas.canUndo} onClick={canvas.onUndo} />
+                <CanvasMenuRow label="重做" icon={<Redo2 />} shortcut={formatShortcutLabel("⇧⌘Z")} disabled={!canvas.canRedo} onClick={canvas.onRedo} />
                 <hr />
-                <CanvasMenuRow label="粘贴" icon={<Clipboard />} shortcut={mac ? "⌘V" : "Ctrl+V"} disabled={!canvas.canPaste} onClick={canvas.onPaste} />
+                <CanvasMenuRow label="粘贴" icon={<Clipboard />} shortcut={formatShortcutLabel("⌘V")} disabled={!canvas.canPaste} onClick={canvas.onPaste} />
                 {canvas.selectionAction && <CanvasMenuRow {...canvas.selectionAction} />}
             </div>
         );
@@ -151,7 +151,6 @@ export function CanvasMenuRow({ id, label, icon, hint, shortcut, disabled, disab
         >
             <span className="canvas-quick-icon" aria-hidden>{icon}</span>
             <span className="canvas-quick-label">{label}{hint && <small>{hint}</small>}</span>
-            {id === CanvasNodeType.Previs && <span aria-hidden>P1</span>}
             {shortcut && <kbd aria-hidden>{shortcut}</kbd>}
         </button>
     );

@@ -20,7 +20,7 @@
         <button type="button" :disabled="locked || (performanceDraft ? performanceDraft.points.length < 2 : !history.length)" aria-label="撤销" title="撤销 Ctrl+Z" @click="undo"><icon-arrow-back-up :size="18" /></button>
         <button type="button" class="redoAction" :disabled="locked || !!performanceDraft || !redoHistory.length" aria-label="重做" title="重做 Ctrl+Shift+Z" @click="redo"><icon-arrow-forward-up :size="18" /></button>
         <el-popover v-model:visible="exportMenuOpen" trigger="click" placement="bottom-end" :width="288" popperClass="exportMenuPopover" :disabled="locked || !studioCameras.length">
-          <template #reference><button type="button" :class="{ exportHint: exportHint && studioCameras.length }" :disabled="locked || !studioCameras.length" aria-label="导出" :title="studioCameras.length ? '导出：分镜图、四视图、白模视频、场景微缩图、预演小样、镜头表（保存工程使用 ⌘S 或 Ctrl+S）' : '先分镜或加机位，再导出（保存工程使用 ⌘S 或 Ctrl+S）'"><icon-table-export :size="19" /></button></template>
+          <template #reference><button type="button" :class="{ exportHint: exportHint && studioCameras.length }" :disabled="locked || !studioCameras.length" aria-label="导出" :title="studioCameras.length ? `导出：分镜图、四视图、白模视频、场景微缩图、预演小样、镜头表（保存工程使用 ${saveShortcutLabel}）` : `先分镜或加机位，再导出（保存工程使用 ${saveShortcutLabel}）`"><icon-table-export :size="19" /></button></template>
           <div class="exportPanel">
             <section v-for="group in exportGroups" :key="group.name" :aria-label="translate(group.name)">
               <header>{{ translate(group.name) }}<small v-if="group.perShot && exportShotCount">{{ exportShotCount }} 镜</small></header>
@@ -35,7 +35,7 @@
             </footer>
           </div>
         </el-popover>
-        <button v-if="!filmPreview" type="button" title="保存到本机  ⌘S" aria-label="保存工程" :disabled="locked" @click="requestSave"><icon-device-floppy :size="18" /></button>
+        <button v-if="!filmPreview" type="button" :title="`保存到本机 ${saveShortcutLabel}`" aria-label="保存工程" :disabled="locked" @click="requestSave"><icon-device-floppy :size="18" /></button>
         <button v-if="!filmPreview && studioCameras.length" type="button" class="screenPlay" aria-label="播放预演" :disabled="locked || !!performanceDraft" @click="setFilmPreview(true)"><icon-local-play :size="13"/>预演</button>
       </div>
     </header>
@@ -438,6 +438,7 @@ const props = defineProps<{
   conversationStore?: { load: (signal: AbortSignal) => Promise<unknown>; save: (value: StoredAgentSessions) => Promise<void> };
 }>();
 const emit = defineEmits<{ "update:modelValue": [value: SceneDocument]; save: []; close: []; loadModels: []; }>();
+const saveShortcutLabel = /Mac|iPhone|iPad|iPod/i.test(typeof navigator === "undefined" ? "" : navigator.platform) ? "⌘S" : "Ctrl+S";
 const canvas = ref<HTMLCanvasElement>();
 const panelTransition = { enterActiveClass: "panelEnterActive", enterFromClass: "panelEnterFrom", enterToClass: "panelEnterTo", leaveActiveClass: "panelLeaveActive", leaveFromClass: "panelLeaveFrom", leaveToClass: "panelLeaveTo" };
 const studioRoot = ref<HTMLElement>();
@@ -570,7 +571,7 @@ const monitorFraming = computed(() => {
 // 成片这一刻镜头段的备注（台词、画面说明），监看和全屏预演显示成字幕。
 const programCaption = computed(() => programCamera.value ? getCameraShotAt(programCamera.value, filmTime.value)?.note ?? "" : "");
 // ACT: 朗读台词（监看窗标题栏的喇叭，默认关）：播放到带台词的镜头时用浏览器语音合成念出来（去掉“角色：”），听对白节奏；括号动作说明不念。停下或关掉就停。
-// 右上角导出面板（替换原来的保存按钮；保存工程使用 ⌘S 或 Ctrl+S）。
+// 右上角导出面板（替换原来的保存按钮；保存工程使用当前平台的保存快捷键）。
 const exportMenuOpen = ref(false);
 const videoEdge = ref((() => { try { return localStorage.getItem("trumanMap.videoEdge") === "1920" ? 1920 : 1280; } catch { return 1280; } })());
 function setVideoEdge(value: number) { videoEdge.value = value; try { localStorage.setItem("trumanMap.videoEdge", String(value)); } catch { /* 存不下就只在本次生效 */ } }

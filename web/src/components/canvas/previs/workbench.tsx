@@ -277,7 +277,7 @@ export default function PrevisWorkbench(props: SessionOptions) {
                 <header className={styles.top}>
                     <SuperAgentAvatar size={27} working={busy}/>
                     <strong>AI 白模预演</strong>
-                    {ready && sidebar && <b>{engine}</b>}
+                    {ready && sidebar && <b>{engine.replace(/\s+P\d+$/, "")}</b>}
                     {sidebar && current && <select aria-label="工程版本" value={current.id} disabled={disabled} onChange={e => loadVersion(e.target.value)}>
                         {project?.revisions.map((r, i) => <option key={r.id} value={r.id}>V{i + 1} · {r.label} · {r.shots} 镜</option>)}
                     </select>}

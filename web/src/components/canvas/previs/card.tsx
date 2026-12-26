@@ -28,7 +28,7 @@ export function PrevisCard({ node, readOnly, onOpen }: { node: CanvasNodeData; r
                 </div>}
             {active && <div className={styles.badge}>{active.status === "pass" ? "复核通过" : active.status === "revise" ? "需要返修" : active.status === "unverified" ? "部分未检查" : "待复核"}</div>}
             <div className={styles.bar}>
-                <span>P1 · {active ? "V" + (index + 1) + " · " + active.shots + " 镜 · " + Number(active.seconds.toFixed(2)) + "s" : "3D 预演工作台"}</span>
+                <span>{active ? "V" + (index + 1) + " · " + active.shots + " 镜 · " + Number(active.seconds.toFixed(2)) + "s" : "3D 预演工作台"}</span>
                 {!readOnly && <button type="button" disabled={node.metadata?.locked} onMouseDown={e => e.stopPropagation()}
                     onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onOpen(); }}>
                     打开工作台 <ArrowUpRight size={15} />

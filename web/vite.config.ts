@@ -21,6 +21,10 @@ const buildCommit = (() => {
     catch { return "unknown"; }
 })();
 const apiProxyTarget = process.env.VITE_API_PROXY_TARGET?.trim() || "http://127.0.0.1:8080";
+// The loopback backend validates the browser's Origin against Host. Keep the
+// original Host for a local target so Vite and desktop preview take the same
+// trusted-local path; remote staging targets still need virtual-host rewriting.
+const apiProxyKeepsHost = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(apiProxyTarget);
 const desktopLaunchToken = process.env.VITE_DESKTOP_LAUNCH_TOKEN?.trim();
 const localPreview = previewProxy(apiProxyTarget, process.env.CATSTV_PREVIEW_OWNER_FILE);
 const apiProxyHeaders = desktopLaunchToken ? { "X-Desktop-Token": desktopLaunchToken } : {};
@@ -106,7 +110,7 @@ export default defineConfig(({ mode }) => ({
         proxy: {
             "/api": {
                 target: apiProxyTarget,
-                changeOrigin: true,
+                changeOrigin: !apiProxyKeepsHost,
                 xfwd: true,
                 ...localPreview,
                 ...(Object.keys(apiProxyHeaders).length > 0 ? { headers: apiProxyHeaders } : {}),

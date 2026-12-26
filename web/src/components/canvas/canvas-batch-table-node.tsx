@@ -4,6 +4,7 @@ import { Image as ImageIcon, LoaderCircle, Minus, Play, Plus, Rows3, Trash2, Upl
 
 import { CachedResourceImage } from "@/components/cached-resource-image";
 import { CanvasResourceMentionTextarea } from "@/components/canvas/canvas-resource-mention-textarea";
+import { formatShortcutLabel } from "@/lib/keyboard-shortcuts";
 import {
     BATCH_REFERENCE_HANDLE_GAP,
     BATCH_REFERENCE_HANDLE_TOP,
@@ -274,7 +275,7 @@ export function CanvasBatchTableNodeContent({ node, nodes, connections, batch, t
                                         onWheel={(event) => event.stopPropagation()}
                                     />
                                     <div className="mt-1 truncate px-0.5 text-[10px]" style={{ color: theme.node.faint }}>
-                                        {readOnly ? "输入 @ 插入参考图" : "输入 @ 插入参考图 · ⌘/Ctrl + Enter 生成此行"}
+                                        {readOnly ? "输入 @ 插入参考图" : `输入 @ 插入参考图 · ${formatShortcutLabel("⌘Enter")} 生成此行`}
                                     </div>
                                 </div>
                                 <div className="flex justify-center">

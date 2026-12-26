@@ -6,6 +6,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { canvasBehaviorRanges, canvasInteractionProfile, currentCanvasInteractionProfile, type CanvasBehavior, type CanvasInteractionMode, type CanvasSoundPreset } from "@/lib/canvas/canvas-behavior";
 import { playCanvasTaskSound, saveCanvasTaskSound, unlockCanvasTaskSound } from "@/services/canvas-task-sound";
 import { useCanvasBehaviorStore } from "@/stores/canvas/use-canvas-behavior-store";
+import { shortcutModifier } from "@/lib/keyboard-shortcuts";
 import { useInterfaceLanguage } from "@/stores/use-interface-language";
 import "./canvas-behavior-settings.css";
 
@@ -91,9 +92,11 @@ export function CanvasBehaviorSettings({ section }: { section: CanvasBehaviorSec
             rows = <>
                 {select<CanvasInteractionMode | "custom">(["交互预设", "Interaction preset"], currentCanvasInteractionProfile(settings), [["native", [PRODUCT_NAME, PRODUCT_NAME]], ["atelier", ["经典", "Classic"]], ["jimeng", ["即梦", "Jimeng"]], ["custom", ["自定义", "Custom"]]], (value) => { if (value !== "custom") update(canvasInteractionProfile(value)); })}
                 {select<CanvasBehavior["blankDrag"]>(["左键拖动空白处", "Drag empty space with left button"], settings.blankDrag, [["tool", ["跟随画布工具", "Follow canvas tool"]], ["pan", ["平移画布", "Pan canvas"]], ["marquee", ["框选节点", "Marquee select"]]], (blankDrag) => update({ blankDrag }))}
-                {toggle("modifierMarquee", ["组合键拖动框选", "Drag with modifier keys to select"], ["平移模式下，按住 Ctrl、⌘、Shift 或 Alt 开始框选。", "In pan mode, hold Ctrl, ⌘, Shift or Alt to start a marquee."])}
+                {toggle("modifierMarquee", ["组合键拖动框选", "Drag with modifier keys to select"], shortcutModifier() === "⌘"
+                    ? ["平移模式下，按住 Ctrl、⌘、Shift 或 Alt 开始框选。", "In pan mode, hold Ctrl, ⌘, Shift or Alt to start a marquee."]
+                    : ["平移模式下，按住 Ctrl、Shift 或 Alt 开始框选。", "In pan mode, hold Ctrl, Shift or Alt to start a marquee."])}
                 {select<CanvasBehavior["wheelBehavior"]>(["滚轮行为", "Mouse wheel behavior"], settings.wheelBehavior, [["auto", ["自动识别", "Automatic"]], ["zoom", ["缩放", "Zoom"]], ["pan", ["平移", "Pan"]]], (wheelBehavior) => update({ wheelBehavior }))}
-                {toggle("modifierWheelZoom", ["Ctrl / ⌘ + 滚轮缩放", "Ctrl / ⌘ + wheel to zoom"])}
+                {toggle("modifierWheelZoom", [`${shortcutModifier()} + 滚轮缩放`, `${shortcutModifier()} + wheel to zoom`])}
                 {toggle("shiftWheelPan", ["Shift + 滚轮横向平移", "Shift + wheel to pan horizontally"])}
                 {toggle("rightDragPan", ["右键拖动平移", "Drag with right button to pan"])}
                 {toggle("spaceHand", ["空格临时抓手", "Hold Space to pan"])}

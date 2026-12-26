@@ -5,6 +5,7 @@ import { AlignLeft, ArrowRight, AudioLines, Check, ChevronDown, ChevronUp, Circl
 import { canvasThemes } from "@/lib/canvas-theme";
 import type { CanvasCreateCommand } from "@/components/canvas/canvas-create-menu";
 import type { CanvasShortDramaProgress, CanvasShortDramaStepId } from "@/lib/canvas/canvas-short-drama";
+import { formatShortcutLabel } from "@/lib/keyboard-shortcuts";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import type { CanvasNodeData } from "@/types/canvas";
 
@@ -122,7 +123,7 @@ export function CanvasFreeformEmptyState({ commands, onOpenAssistant }: { comman
                         onDoubleClick={(event) => event.stopPropagation()}
                         onClick={onOpenAssistant}
                     >
-                        或让助手搭个草案 <span className="ml-1 opacity-70">⌘J</span>
+                        或让助手搭个草案 <span className="ml-1 opacity-70">{formatShortcutLabel("⌘J")}</span>
                     </button>
                 ) : null}
                 {showQuickStarts ? <div className="mt-6 grid w-full max-w-[984px] grid-cols-2 gap-2 sm:grid-cols-4">

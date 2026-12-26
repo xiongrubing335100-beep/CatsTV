@@ -64,7 +64,10 @@ export function fitNodeSize(width: number, height: number, maxWidth: number = ME
     // 媒体节点既要保留原始比例，也要给生成状态、操作按钮留下稳定的可读空间。
     const preferredScale = Math.min(1, maxWidth / w, maxHeight / h);
     const minimumScale = Math.max(minWidth / w, minHeight / h);
-    const scale = Math.max(preferredScale, minimumScale);
+    // 超宽/超高素材无法同时满足最小边和最大边。最大边是画布布局的硬约束，
+    // 否则例如 8:1 的精灵图会被最小高度放大到近 1900px 宽并冲出视口。
+    const boundedScale = Math.max(preferredScale, Math.min(maxWidth / w, maxHeight / h));
+    const scale = Math.min(Math.max(preferredScale, minimumScale), boundedScale);
     return { width: w * scale, height: h * scale };
 }
 

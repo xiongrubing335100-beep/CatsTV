@@ -1,10 +1,11 @@
 import { CANVAS_SHORTCUTS } from "@/lib/canvas/canvas-shortcuts";
 import { isEmbeddedRuntime } from "@/lib/embedded-runtime";
+import { shortcutModifier } from "@/lib/keyboard-shortcuts";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import "./canvas-shortcuts-popover.css";
 
 export function CanvasShortcutsPopover({ x, theme }: { x: number; theme: CanvasTheme }) {
-    const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
+    const modifier = shortcutModifier();
     const shortcuts = CANVAS_SHORTCUTS.filter((shortcut) => shortcut.id !== "assistant" || !isEmbeddedRuntime());
     return (
         <div

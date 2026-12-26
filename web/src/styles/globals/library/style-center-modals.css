@@ -343,7 +343,6 @@
     .canvas-node-toolbar-menu {
         border-radius: var(--r-md);
         box-shadow: var(--menu-shadow);
-        overflow: hidden;
     }
 
     :where(.ant-input, .ant-input-affix-wrapper, .ant-input-number, .ant-select-content) {

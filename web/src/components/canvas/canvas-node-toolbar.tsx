@@ -410,7 +410,7 @@ export function CanvasNodeToolbar({
     if (hasImage) add("superResolve", "高清放大", <Sparkles />, () => onSuperResolve(node));
     if (onOpenInTools) add("open-in-tools", "在工具中打开", <Toolbox />, onOpenInTools);
     const button = (label: string, icon: ReactNode, run: () => void, disabled = false, pressed?: boolean) => (
-        <button type="button" className="aceternity-dock-command" aria-label={label} title={label} disabled={disabled} aria-pressed={pressed} onClick={run}>
+        <button type="button" className="aceternity-dock-command" aria-label={label} data-tooltip={label} disabled={disabled} aria-pressed={pressed} onClick={run}>
             {icon}
         </button>
     );
@@ -483,7 +483,7 @@ export function CanvasNodeToolbar({
                             </div>
                         }
                     >
-                        <button className="aceternity-dock-command" aria-label="背景颜色" title="背景颜色">
+                        <button className="aceternity-dock-command" aria-label="背景颜色" data-tooltip="背景颜色">
                             <Palette />
                         </button>
                     </Popover>
@@ -517,7 +517,7 @@ export function CanvasNodeToolbar({
                             </div>
                         }
                     >
-                        <button type="button" className="aceternity-dock-command" aria-label="Pin" title="Pin · 颜色标记">
+                        <button type="button" className="aceternity-dock-command" aria-label="Pin" data-tooltip="颜色标记">
                             <Tag fill={node.metadata?.pinColor || "none"} color={node.metadata?.pinColor || "currentColor"} />
                         </button>
                     </Popover>
@@ -615,7 +615,7 @@ export function CanvasNodeToolbar({
                                                     />
                                                 }
                                             >
-                                                <button type="button" className="aceternity-dock-command" aria-label="快速切分" title="快速切分">
+                                                <button type="button" className="aceternity-dock-command" aria-label="快速切分" data-tooltip="快速切分">
                                                     <Grip />
                                                 </button>
                                             </Popover>
@@ -675,17 +675,25 @@ function NodeDockMenuButton({
     onOpenChange: (menuId: string, open: boolean) => void;
 }) {
     const open = openMenuId === menuId;
-    const items: MenuProps["items"] = tools.map((tool) => ({
-        key: tool.id,
-        label: tool.label,
-        icon: tool.icon,
-        disabled: tool.disabled,
-        danger: tool.danger,
-        onClick: () => {
-            onOpenChange(menuId, false);
-            tool.onClick();
-        },
-    }));
+    const items: MenuProps["items"] = [];
+    let dangerDividerAdded = false;
+    for (const tool of tools) {
+        if (tool.danger && !dangerDividerAdded && items.length > 0) {
+            items.push({ type: "divider", key: `${menuId}-danger-divider` });
+            dangerDividerAdded = true;
+        }
+        items.push({
+            key: tool.id,
+            label: tool.label,
+            icon: tool.icon,
+            disabled: tool.disabled,
+            danger: tool.danger,
+            onClick: () => {
+                onOpenChange(menuId, false);
+                tool.onClick();
+            },
+        });
+    }
     return (
         <Dropdown
             trigger={["click"]}
@@ -715,7 +723,7 @@ function NodeDockMenuButton({
                 type="button"
                 className="aceternity-dock-command"
                 aria-label={label}
-                title={label}
+                data-tooltip={label}
                 aria-expanded={open}
                 aria-haspopup="menu"
                 disabled={!tools.length}

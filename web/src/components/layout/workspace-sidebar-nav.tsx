@@ -1,9 +1,8 @@
-import { ChevronLeft, ChevronRight, Library, MessageSquare, Plug, Plus, LayoutGrid } from "lucide-react";
+import { ChevronRight, Library, MessageSquare, Plug, Plus, LayoutGrid } from "lucide-react";
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 import { Link, useLocation } from "react-router";
 
-import { BrandLogoFrame } from "@/components/brand/brand-logo";
 import { WorkspaceSidebarUpdate } from "@/components/layout/workspace-sidebar-update";
 import { WorkspaceSidebarAccount } from "@/components/layout/workspace-sidebar-account";
 import { Kbd } from "@/components/ui/base/kbd";
@@ -13,7 +12,6 @@ import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { cn } from "@/lib/utils";
 import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
 import { useInterfaceLanguage } from "@/stores/use-interface-language";
-import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { getDesktopAppBinding } from "@/services/desktop-runtime";
 import { MacNavigation } from "./mac-navigation";
 import { WorkspaceProjectTree } from "./workspace-project-tree";
@@ -44,39 +42,6 @@ const workspaceNavGroups = (english: boolean): WorkspaceNavGroup[] => [{
         { id: "tools", title: english ? "Apps" : "应用", icon: LayoutGrid, to: "/tools" },
     ],
 }];
-
-function WorkspaceSwitcher({ collapsed, onNavigate, onCollapse }: { collapsed: boolean; onNavigate: () => void; onCollapse: () => void }) {
-    const appearance = useAppearanceStore((state) => state.appearance);
-    const english = useInterfaceLanguage(state => state.language === "en-US");
-    const homeLabel = appearance.brandName + (english ? " home" : "首页");
-    const collapseLabel = english ? "Collapse sidebar" : "收起侧栏";
-
-    if (collapsed) {
-        return (
-            <div className="app-workspace-sidebar-rail-header shrink-0">
-                <Link className="app-workspace-sidebar-rail-button" to="/" onClick={onNavigate} aria-label={homeLabel}>
-                    <BrandLogoFrame className="app-workspace-brand-mark" logoClassName="object-contain" fallback={<span aria-hidden>C</span>} />
-                </Link>
-            </div>
-        );
-    }
-
-    return (
-        <div className="app-workspace-sidebar-brand-row relative shrink-0 px-3 pt-3">
-            <Link to="/" onClick={onNavigate} className="app-workspace-sidebar-brand-button group" aria-label={homeLabel}>
-                <span className="flex min-w-0 items-center gap-2">
-                    <BrandLogoFrame className="app-workspace-brand-mark grid size-8 shrink-0 place-items-center rounded-[var(--r-sm)] shadow-sm" logoClassName="size-5 object-contain" alt="" fallback={<span className="app-workspace-brand-placeholder" aria-hidden>C</span>} />
-                    <span className="flex min-w-0">
-                        <span className="app-workspace-brand-wordmark truncate text-[var(--fs-body)] leading-none font-semibold">{appearance.brandName}</span>
-                    </span>
-                </span>
-            </Link>
-            <button type="button" className="app-workspace-sidebar-collapse-button" aria-label={collapseLabel} title={collapseLabel} onClick={onCollapse}>
-                <ChevronLeft className="size-4" strokeWidth={1.7} />
-            </button>
-        </div>
-    );
-}
 
 function NavItem({
     item,
@@ -238,9 +203,8 @@ function NavGroup({ group, activeId, onNavigate, onAction, collapsed, primary }:
     );
 }
 
-export function WorkspaceSidebarNav({ nativeMac, collapsed, assetsOpen, onNavigate, onOpenAssets, onOpenAgents, onExpand, onCollapse }: {
+export function WorkspaceSidebarNav({ collapsed, assetsOpen, onNavigate, onOpenAssets, onOpenAgents, onExpand, onCollapse }: {
     collapsed: boolean;
-    nativeMac?: boolean;
     assetsOpen: boolean;
     onNavigate: () => void;
     onOpenAssets: () => void;
@@ -254,7 +218,6 @@ export function WorkspaceSidebarNav({ nativeMac, collapsed, assetsOpen, onNaviga
     }, []);
     const pluginSidebarEntries = usePluginSlot("app.sidebar");
     const english = useInterfaceLanguage(state => state.language === "en-US");
-    const expandLabel = english ? "Expand sidebar" : "展开侧栏菜单";
     const groups = useMemo(() => {
         const base = workspaceNavGroups(english);
         if (!pluginSidebarEntries.length) return base;
@@ -297,8 +260,7 @@ export function WorkspaceSidebarNav({ nativeMac, collapsed, assetsOpen, onNaviga
 
     return (
         <div className={cn("app-workspace-sidebar-nav flex h-full shrink-0 flex-col", collapsed && "is-collapsed")}>
-            {nativeMac ? <MacNavigation collapsed={collapsed} toggle={collapsed ? onExpand : onCollapse} english={english} />
-                : <WorkspaceSwitcher collapsed={collapsed} onNavigate={onNavigate} onCollapse={onCollapse} />}
+            <MacNavigation collapsed={collapsed} toggle={collapsed ? onExpand : onCollapse} english={english} onNavigate={onNavigate} />
 
             <LayoutGroup id="workspace-sidebar-nav">
             <div
@@ -310,9 +272,6 @@ export function WorkspaceSidebarNav({ nativeMac, collapsed, assetsOpen, onNaviga
                     <NavGroup key={index} group={group} activeId={activeId} onNavigate={onNavigate} onAction={onAction} collapsed={collapsed} primary={index === 0} />
                 ))}
                 {!collapsed ? <WorkspaceProjectTree onNavigate={onNavigate} /> : null}
-                {collapsed && !nativeMac ? <button type="button" className="app-workspace-sidebar-rail-button app-workspace-sidebar-expand" aria-label={expandLabel} title={expandLabel} onClick={onExpand}>
-                    <ChevronRight size={15} strokeWidth={1.7} />
-                </button> : null}
             </div>
             </LayoutGroup>
 

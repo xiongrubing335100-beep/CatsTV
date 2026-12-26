@@ -176,6 +176,8 @@ export function useCanvasProjectActions({
         copySelectedNodes,
         deleteConnection,
         deleteNodes,
+        duplicateNode,
+        duplicateNodesByDelta,
         pasteCopiedNodes,
         releaseCopiedNodesPastePriority,
         restoreCopiedNodesFromText,
@@ -291,6 +293,11 @@ export function useCanvasProjectActions({
         restoreCopiedNodesFromText,
         shouldPreferCopiedNodes,
         pasteSystemClipboard,
+        onDuplicateSelectedNodes: readOnly ? undefined : () => {
+            const ids = Array.from(selectedNodeIdsRef.current);
+            if (ids.length === 1) duplicateNode(ids[0]);
+            else if (ids.length > 1) duplicateNodesByDelta(ids, { x: 36, y: 36 });
+        },
         deleteNodes,
         deleteConnection,
         deselectCanvas,

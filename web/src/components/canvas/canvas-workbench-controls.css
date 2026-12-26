@@ -92,6 +92,16 @@
     height: 28px;
     border-radius: var(--r-sm);
 }
+.canvas-workbench-utilities button,
+.canvas-workbench-zoom button {
+    position: relative;
+    color: inherit;
+    transition:
+        color 120ms ease,
+        background-color 120ms ease,
+        box-shadow 120ms ease,
+        transform 90ms ease;
+}
 
 .canvas-workbench-zoom button[aria-haspopup] { width: 40px; }
 .canvas-workbench-zoom .canvas-workbench-fit { margin-inline-start: 2px; }
@@ -106,6 +116,7 @@
 .canvas-workbench-fit { position: relative; }
 
 .canvas-workbench-add {
+    position: relative;
     width: 46px;
     height: 46px;
     margin-block-end: 4px;
@@ -114,27 +125,135 @@
     background: var(--launcher-shell, var(--surface));
     color: var(--launcher-hint, var(--muted-foreground));
     pointer-events: auto;
+    transition:
+        color 120ms ease,
+        background-color 120ms ease,
+        border-color 120ms ease,
+        box-shadow 120ms ease,
+        transform 90ms ease;
 }
 
-:is(.canvas-workbench-utilities, .canvas-workbench-zoom) button:hover,
-.canvas-workbench-utilities button[aria-pressed="true"],
-.canvas-workbench-add:hover {
-    background: var(--surface-hover);
+:is(.canvas-workbench-utilities, .canvas-workbench-zoom) button:not(:disabled):hover {
+    background: color-mix(in srgb, var(--foreground) 10%, transparent);
     color: var(--foreground);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 9%, transparent);
+}
+:is(.canvas-workbench-utilities, .canvas-workbench-zoom) button:is([aria-pressed="true"], [aria-expanded="true"]) {
+    background: color-mix(in srgb, var(--foreground) 13%, transparent);
+    color: var(--foreground);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 13%, transparent);
+}
+:is(.canvas-workbench-utilities, .canvas-workbench-zoom) button:not(:disabled):active {
+    transform: scale(0.94);
+    background: color-mix(in srgb, var(--foreground) 16%, transparent);
+}
+
+.canvas-workbench-add:not(:disabled):hover {
+    border-color: color-mix(in srgb, var(--foreground) 22%, var(--border));
+    background: var(--launcher-shell, var(--surface));
+    color: var(--foreground);
+    box-shadow:
+        inset 0 0 0 1px color-mix(in srgb, var(--foreground) 10%, transparent),
+        0 6px 18px rgb(0 0 0 / 24%);
+    transform: translateY(-1px);
 }
 
 .canvas-workbench-add[aria-expanded="true"] {
-    background: var(--launcher-shell, var(--surface));
+    border-color: color-mix(in srgb, var(--foreground) 24%, var(--border));
+    background: color-mix(in srgb, var(--foreground) 9%, var(--surface));
     color: var(--foreground);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 12%, transparent);
+}
+.canvas-workbench-add:not(:disabled):active {
+    transform: scale(0.94);
 }
 
 :is(.canvas-workbench-utilities, .canvas-workbench-zoom) button:focus-visible,
 .canvas-workbench-add:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: -2px;
+    outline: 2px solid color-mix(in srgb, var(--foreground) 64%, transparent);
+    outline-offset: 2px;
+}
+
+/* Icon-only canvas controls show a label above the button after a short hover. */
+:is(.canvas-workbench-utilities, .canvas-workbench-zoom) button[data-tooltip]::after,
+.canvas-workbench-add[data-tooltip]::after {
+    position: absolute;
+    z-index: var(--dock-tooltip-z, 140);
+    bottom: calc(100% + 10px);
+    left: 50%;
+    padding: 5px 8px;
+    border: 1px solid var(--menu-border, rgb(255 255 255 / 12%));
+    border-radius: 8px;
+    background: var(--popover, #222222);
+    color: var(--popover-foreground, #ffffff);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 32%);
+    content: attr(data-tooltip);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 16px;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transform: translate(-50%, 3px);
+    transition:
+        opacity 120ms ease,
+        transform 120ms ease,
+        visibility 0s linear 120ms;
+}
+:is(.canvas-workbench-utilities, .canvas-workbench-zoom) button[data-tooltip]:not(:disabled):not([aria-expanded="true"]):hover::after,
+:is(.canvas-workbench-utilities, .canvas-workbench-zoom) button[data-tooltip]:focus-visible::after,
+.canvas-workbench-add[data-tooltip]:not(:disabled):not([aria-expanded="true"]):hover::after,
+.canvas-workbench-add[data-tooltip]:focus-visible::after {
+    opacity: 1;
+    visibility: visible;
+    transform: translate(-50%, 0);
+    transition-delay: 280ms, 280ms, 0s;
+}
+
+@media (hover: none) {
+    :is(.canvas-workbench-utilities, .canvas-workbench-zoom) button[data-tooltip]::after,
+    .canvas-workbench-add[data-tooltip]::after {
+        display: none;
+    }
 }
 
 .canvas-workbench-view-controls .canvas-zoom-menu { pointer-events: auto; }
+
+.canvas-workbench-preference-menu .ant-dropdown-menu {
+    min-width: 208px;
+    padding: 6px;
+    border-radius: 12px;
+}
+.canvas-workbench-preference-menu .ant-dropdown-menu-item,
+.canvas-workbench-preference-menu .ant-dropdown-menu-submenu-title {
+    min-height: 34px;
+    padding: 6px 8px !important;
+    border-radius: 8px !important;
+    background-color: transparent !important;
+    transition:
+        background-color 110ms ease,
+        color 110ms ease;
+}
+.canvas-workbench-preference-menu .ant-dropdown-menu-item:not(.ant-dropdown-menu-item-disabled):is(:hover, :focus-visible),
+.canvas-workbench-preference-menu .ant-dropdown-menu-submenu-title:not(.ant-dropdown-menu-submenu-title-disabled):is(:hover, :focus-visible) {
+    background-color: color-mix(in srgb, var(--popover-foreground) 11%, var(--popover)) !important;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--popover-foreground) 5%, transparent);
+}
+.canvas-workbench-preference-menu .ant-dropdown-menu-item:not(.ant-dropdown-menu-item-disabled):active {
+    background-color: color-mix(in srgb, var(--popover-foreground) 15%, var(--popover)) !important;
+}
+.canvas-workbench-preference-menu .ant-dropdown-menu-item-icon {
+    opacity: 0.78;
+    transition: opacity 110ms ease;
+}
+.canvas-workbench-preference-menu .ant-dropdown-menu-item:hover .ant-dropdown-menu-item-icon {
+    opacity: 1;
+}
+.canvas-workbench-preference-menu .ant-dropdown-menu-item-divider {
+    margin: 5px 6px !important;
+    background-color: color-mix(in srgb, var(--popover-foreground) 10%, transparent) !important;
+}
 
 @container workbench-canvas (max-width: 984px) {
     .canvas-workbench-toolbar .canvas-workbench-create { margin-block-end: 45px; }
