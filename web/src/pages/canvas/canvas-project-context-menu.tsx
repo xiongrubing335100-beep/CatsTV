@@ -1,7 +1,7 @@
 import { App } from "antd";
 import { useMemo } from "react";
 
-import { CanvasNodeContextMenu } from "@/components/canvas/canvas-context-menu";
+import { CanvasNodeContextMenu, type VideoContextActions } from "@/components/canvas/canvas-context-menu";
 import { collectCanvasStoryboardTargets } from "@/components/canvas/canvas-context-menu-storyboard";
 import { collectDownloadableMediaNodes, runCanvasBatchDownloadWithFeedback } from "@/lib/canvas/canvas-batch-download";
 import { isFrameNode } from "@/lib/canvas/canvas-frame";
@@ -11,6 +11,7 @@ import { CanvasNodeType, type CanvasNodeData, type CanvasNodeTypeId, type Canvas
 type CanvasAssetCategory = NonNullable<NonNullable<CanvasNodeData["metadata"]>["assetCategory"]>;
 
 type CanvasProjectContextMenuProps = {
+    videoActions?: VideoContextActions;
     menu: ContextMenuState | null;
     node: CanvasNodeData | null;
     nodes?: CanvasNodeData[];
@@ -84,6 +85,7 @@ export function CanvasProjectContextMenu({ menu, node, screenToCanvas, ...props 
     const menuPosition = () => menu.type === "canvas" ? menu.position : screenToCanvas(menu.x, menu.y);
     return (
         <CanvasNodeContextMenu
+            videoActions={props.videoActions}
             menu={menu}
             node={node}
             workspaceMode={props.workspaceMode}

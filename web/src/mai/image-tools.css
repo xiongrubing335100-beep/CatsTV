@@ -1,0 +1,83 @@
+.mai-node-tool {
+    --radius-xl: 12px;
+    --radius-2xl: 16px;
+    --radius-lg: 8px;
+    --radius-md: 6px;
+    position: fixed;
+    z-index: 1005;
+    line-height: 1.5;
+    font-size: 16px;
+    pointer-events: none;
+    user-select: none;
+}
+.mai-node-tool button:enabled {
+    cursor: pointer;
+}
+.mai-node-tool > .mai-source-preview {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    border-radius: inherit;
+}
+.mai-node-sheet {
+    position: absolute;
+    width: max-content;
+    z-index: 50;
+    pointer-events: auto;
+    top: calc(100% + 12px * var(--mai-scale, 1));
+    left: 50%;
+    transform: translateX(-50%) scale(var(--mai-scale, 1));
+    transform-origin: center top;
+}
+.mai-node-sheet[data-side="right"] {
+    top: 50%;
+    left: calc(100% + 14px);
+    transform: translateY(-50%) scale(var(--mai-scale, 1));
+    transform-origin: left center;
+}
+.node-element[data-mai-replaced-frame] > :is(.canvas-node-external-header, [data-canvas-connection-rail], .canvas-node-shell) {
+    visibility: hidden;
+    pointer-events: none;
+}
+.mai-node-tool .mai-crop-caption {
+    width: calc(100% / var(--mai-stage-scale, 1));
+    transform: scale(var(--mai-stage-scale, 1));
+    transform-origin: bottom left;
+}
+.mai-node-tool .mai-crop-stage {
+    box-shadow: 0 0 0 2px rgb(255 255 255 / 55%);
+    border-radius: 16px;
+    touch-action: none;
+    width: calc(100% / var(--mai-stage-scale, 1));
+    height: calc(100% / var(--mai-stage-scale, 1));
+    transform: scale(var(--mai-stage-scale, 1));
+    transform-origin: top left;
+}
+
+/* Keep the host's unlayered form reset out of the imported Tailwind panels. */
+:is(.mai-node-tool, [data-mai-ui]) :is(button, input, textarea, select) {
+    color: revert-layer;
+    font-size: revert-layer;
+    line-height: revert-layer;
+    font-family: revert-layer;
+}
+[data-mai-ui] button:enabled {
+    cursor: pointer;
+}
+
+[data-node-id][data-mai-editing] {
+    visibility: hidden;
+}
+
+/* Use the same typeface as the Atelier panels without changing the canvas theme. */
+:is(.mai-node-tool, [data-mai-ui]) {
+    font-family: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+}
+
+/* Keep the creation bar mounted (including any draft), out of the editing controls. */
+body:has(> [data-mai-image-tool]) .canvas-workbench-create {
+    visibility: hidden;
+    pointer-events: none;
+}

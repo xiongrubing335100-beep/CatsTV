@@ -1,4 +1,5 @@
 import { readCanvasEventStream } from "@/services/api/task-text-stream";
+import { budgetCanvasStream } from "./canvas-stream-budget";
 import { apiBaseURL, apiClient, http } from "@/services/api/request";
 import { isDesktopStreamingAvailable, subscribeDesktopBootSnapshot } from "@/services/workspace-startup-state";
 
@@ -115,7 +116,10 @@ export function subscribeCanvasEventsStream(
             return;
         }
         if (activeStop) return;
-        activeStop = openCanvasEventsStream(projectId, onUpdate, options);
+        activeStop = budgetCanvasStream("document",()=>{
+            const stop=openCanvasEventsStream(projectId,onUpdate,options);
+            return ()=>{stop(); options?.onConnectionChange?.(false)};
+        });
     };
 
     syncTransport();

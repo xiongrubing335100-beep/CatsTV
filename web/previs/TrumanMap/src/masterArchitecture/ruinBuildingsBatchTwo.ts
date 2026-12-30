@@ -58,7 +58,7 @@ export const ruinBuildingTwoDesigns: ArchitecturePrototype[] = [
   ruin("废弃火车站房站台雨棚", "影视破败：荒废的小站候车楼，站台雨棚的铁皮顶塌了一截，钢柱锈蚀歪斜，候车长椅翻倒，铁轨枕木间长满荒草", "现代", "废弃", () => {
     const base = ruinHouse({ seed: "废弃火车站房站台雨棚", pal: PLASTER, w: 20, d: 7.2, hs: 4.4, found: .8, thick: .4, damage: [.2, .4, .3, .35], roof: "hip", rise: 1.7, roofLoss: .45, overhang: .8, door: "hanging", doorsAt: [-5, 5], doorW: 2.2, doorH: 3.2, windows: 5, win: { w: 1.4, h: 2.2, sill: 1 }, winKind: ["glass", "boarded"], weeds: .5 });
     return withProps(base, PLASTER, "废弃火车站房p", (b, rng) => {
-      b.box("wallC", 0, .35, -6.6, 24, .7, 6);
+      b.box("wallC", 0, .35, -6.6, 24, .7, 6); 
       for (let x = -9; x <= 9; x += 4.5) if (!rng.chance(.12)) b.beam("metal", [x, .7, -8.6], [x + (x > 5 ? .4 : 0), 4.4, -8.6], .24, .24);
       b.slope(rng, [[-10.5, 4.1, -9.4], [10.5, 4.1, -9.4], [10.5, 5.2, -4.4], [-10.5, 5.2, -4.4]], { cell: 1.1, keys: ["metal", "metal", "rust"], gone: p => (p[0] - 4) ** 2 + (p[2] + 7) ** 2 < 9, hole: .1, rafters: { key: "rust", every: 2 }, purlin: "rust", jitter: .08 });
       for (const z of [-11.4, -10.6]) { b.beam("rust", [-14, .15, z], [14, .15, z], .1, .15); }

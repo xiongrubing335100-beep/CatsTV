@@ -115,3 +115,22 @@ describe("backend API list query params", () => {
         expect(query.has("limit")).toBe(false);
     });
 });
+
+test("启动读取超时只重试一次，取消、HTTP 错误和写操作不重发", async () => {
+    const times:number[]=[];
+    const adapter = async (config:any)=>{
+        times.push(config.timeout);
+        if(times.length===1)throw {isAxiosError:true,code:"ECONNABORTED",message:"timeout"};
+        return {config,status:200,statusText:"OK",headers:{},data:{code:0,data:"ok"}};
+    };
+    expect(await http.get("/workspace/bootstrap",{adapter})).toBe("ok");
+    expect(times).toEqual([12000,20000]);
+    times.length=0;
+    await expect(http.post("/workspace/bootstrap",{}, {adapter})).rejects.toThrow();
+    expect(times.length).toBe(1);
+    for(const err of [{__CANCEL__:true},{response:{status:401}}]){
+        let count=0;
+        await expect(http.get("/canvas-projects",{adapter:async()=>{count++; throw {isAxiosError:true,...err}}})).rejects.toThrow();
+        expect(count).toBe(1);
+    }
+});

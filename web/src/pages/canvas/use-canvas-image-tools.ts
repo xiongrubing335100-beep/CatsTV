@@ -1,3 +1,4 @@
+import { preferredMediaGeneratorMetadata } from "@/lib/canvas/canvas-generation-config";
 import { referenceDraft, type ReferenceEditModel } from "@/services/tool-generation/reference-draft";
 import { App } from "antd";
 import { isLocalExecutorSessionStop } from "@/lib/plugins/builtin/editor/local-executor-session";
@@ -152,6 +153,167 @@ export function useCanvasImageTools({
         pageUi.getState().setDialogNodeId(resultNode.id);
         pageUi.getState().setContextMenu(null);
     }, [pageUi, projectId, effectiveConfig.model, effectiveConfig.textModel, message, setConnections, setNodes]);
+
+    const startCrop = useCallback(
+        (node: CanvasNodeData, rect: import("@/mai/components/nodes/CropSelectOverlay").CropSelection, sourceWidth: number, sourceHeight: number) => {
+            if (!nodesRef.current.some((n) => n.id === node.id)) return;
+            const size = { width: 340, height: 240 };
+            const child: CanvasNodeData = {
+                id: nanoid(),
+                type: CanvasNodeType.Image,
+                title: "裁剪局部重绘",
+                ...size,
+                position: derivedResultPosition(nodesRef.current, node, size),
+                metadata: mediaResultMetadata("derived", {
+                    manualSize: true,
+                    inpaint: {
+                        kind: "crop",
+                        cropX: Math.round(rect.x),
+                        cropY: Math.round(rect.y),
+                        cropWidth: Math.round(rect.width),
+                        cropHeight: Math.round(rect.height),
+                        contextPixels: 32,
+                        sourceWidth,
+                        sourceHeight,
+                    },
+                }),
+            };
+            const edge = { id: nanoid(), fromNodeId: node.id, toNodeId: child.id };
+            setNodes((current) => [...current, ...placeNewResultGroup(current, [child])]);
+            setConnections((current) => [...current, edge]);
+            const ui = pageUi.getState();
+            ui.setDialogNodeId(null);
+            ui.setToolbarNodeId(null);
+            ui.setSelectedNodeIds(new Set([child.id]));
+            ui.setSelectedConnectionId(null);
+        },
+        [nodesRef, pageUi, setNodes, setConnections],
+    );
+
+    const applyInpaint = useCallback<import("@/mai/utils/inpaint").ApplyInpaint>(
+        async (node, source, url, meta, exportOnly) => {
+            const operation = beginMediaOperation();
+            if (!operation.isCurrent()) return;
+            const image = await operation.wait(uploadImage(url));
+            const list = nodesRef.current;
+            const crop = list.find((n) => n.id === node.id);
+            const state = crop?.metadata?.inpaint;
+            const original = list.find((n) => n.id === source.id);
+            const sourceKey = source.metadata?.storageKey || mediaConversionSourceFingerprint(source);
+            if (!crop || state?.kind !== "crop" || !original || (original.metadata?.storageKey || mediaConversionSourceFingerprint(original)) !== sourceKey)
+                throw new Error("原图或裁剪节点已变化，请重新操作");
+            const children: CanvasNodeData[] = [];
+            const edges: CanvasConnection[] = [];
+            const add = (from: CanvasNodeData, to: CanvasNodeData) => {
+                children.push(to);
+                edges.push({ id: nanoid(), fromNodeId: from.id, toNodeId: to.id });
+            };
+            let generator = list.find((n) => n.id === state.generatorId);
+            if (exportOnly) {
+                const size = fitNodeSize(image.width, image.height, node.width, node.height);
+                add(crop, {
+                    id: nanoid(),
+                    title: "导出裁剪",
+                    type: CanvasNodeType.Image,
+                    ...size,
+                    position: derivedResultPosition(list, crop, size),
+                    metadata: mediaResultMetadata("derived", imageMetadata(image)),
+                });
+            } else if (!generator || generator.metadata?.content || generator.metadata?.status === "loading") {
+                const { width, height } = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
+                const size = { width, height };
+                generator = {
+                    id: nanoid(),
+                    title: "局部重绘",
+                    type: CanvasNodeType.Image,
+                    ...size,
+                    position: derivedResultPosition(list, crop, size),
+                    metadata: preferredMediaGeneratorMetadata(effectiveConfig, "image", {
+                        size: meta.targetRatio,
+                        generationMode: "image",
+                        count: 1,
+                        status: NODE_STATUS_IDLE,
+                    }),
+                };
+                add(crop, generator);
+                const panel = { width: 340, height: 380 };
+                const stitch: CanvasNodeData = {
+                    id: nanoid(),
+                    title: "无缝拼回",
+                    type: CanvasNodeType.Image,
+                    ...panel,
+                    position: { x: generator.position.x + size.width + 96, y: generator.position.y },
+                    metadata: mediaResultMetadata("derived", {
+                        manualSize: true,
+                        inpaint: { kind: "stitch", generatorId: generator.id, stitcher: meta, sourceKey },
+                    }),
+                };
+                add(generator, stitch);
+                edges.push({ id: nanoid(), fromNodeId: crop.id, toNodeId: stitch.id });
+            }
+            const generatorId = generator?.id;
+            setNodes((current) => {
+                const next = exportOnly
+                    ? current
+                    : current.map((n) => {
+                          if (n.id === crop.id)
+                              return {
+                                  ...n,
+                                  metadata: {
+                                      ...n.metadata,
+                                      ...imageMetadata(image),
+                                      inpaint: {
+                                          ...state,
+                                          cropX: meta.cropX,
+                                          cropY: meta.cropY,
+                                          cropWidth: meta.cropWidth,
+                                          cropHeight: meta.cropHeight,
+                                          cropTargetRatio: meta.targetRatio,
+                                          stitcher: meta,
+                                          sourceKey,
+                                          generatorId,
+                                      },
+                                  },
+                              };
+                          if (n.metadata?.inpaint?.kind === "stitch" && n.metadata.inpaint.generatorId === generatorId)
+                              return { ...n, metadata: { ...n.metadata, inpaint: { ...n.metadata.inpaint, stitcher: meta, sourceKey } } };
+                          if (n.id === generatorId) return { ...n, metadata: { ...n.metadata, size: meta.targetRatio } };
+                          return n;
+                      });
+                return [...next, ...placeNewResultGroup(next, children)];
+            });
+            if (edges.length) setConnections((current) => [...current, ...edges]);
+            const active = exportOnly ? children[0] : generator;
+            if (active) {
+                pageUi.getState().setSelectedNodeIds(new Set([active.id]));
+                if (!exportOnly) pageUi.getState().setDialogNodeId(active.id);
+            }
+        },
+        [beginMediaOperation, nodesRef, pageUi, effectiveConfig, setConnections, setNodes],
+    );
+
+    const createImageToolDraft = useCallback((node: CanvasNodeData, title: string, prompt: string) => {
+        const source = nodesRef.current.find((n) => n.id === node.id);
+        if (!source || source.type !== CanvasNodeType.Image || !prompt.trim()) return;
+        const size = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
+        const child: CanvasNodeData = {
+            id: nanoid(), type: CanvasNodeType.Image, title,
+            position: derivedResultPosition(nodesRef.current, source, size),
+            width: size.width, height: size.height,
+            metadata: preferredMediaGeneratorMetadata(effectiveConfig, "image", {
+                prompt, composerContent: prompt, generationMode: "image", status: NODE_STATUS_IDLE, count: 1,
+            }),
+        };
+        const connection = { id: nanoid(), fromNodeId: source.id, toNodeId: child.id };
+        setNodes((current) => [...current, ...placeNewResultGroup(current, [child])]);
+        setConnections((current) => [...current, connection]);
+        const ui = pageUi.getState();
+        ui.setHoveredNodeId(null);
+        ui.setToolbarNodeId(null);
+        ui.setSelectedNodeIds(new Set([child.id]));
+        ui.setSelectedConnectionId(null);
+        ui.setDialogNodeId(child.id);
+    }, [pageUi, effectiveConfig, nodesRef, setConnections, setNodes]);
 
     const openPortraitTextureEditor = useCallback((node: CanvasNodeData) => {
         if (node.type !== CanvasNodeType.Image || (!node.metadata?.content && !node.metadata?.storageKey)) {
@@ -627,8 +789,8 @@ export function useCanvasImageTools({
 
     return {
         clearDeletedImageNodes, angleNodeId, lightingNodeId, emotionNodeId, annotationNodeId,
-        createImageReversePromptNodes, openPortraitTextureEditor, cropImageNode, cropNodeId,
-        generateAngleNode, generateLightingNode, maskEditImageNode, maskEditNodeId, saveAnnotatedImageNode, runImageEdit, recoverImageEdits,
+        createImageReversePromptNodes, createImageToolDraft, openPortraitTextureEditor, cropImageNode, cropNodeId,
+        startCrop, applyInpaint, generateAngleNode, generateLightingNode, maskEditImageNode, maskEditNodeId, saveAnnotatedImageNode, runImageEdit, recoverImageEdits,
         setAngleNodeId, setLightingNodeId, generateEmotionNode, setEmotionNodeId, setAnnotationNodeId,
         setCropNodeId, setMaskEditNodeId, setUpscaleNodeId, splitImageNode, upscaleImageNode, upscaleNodeId,
     };

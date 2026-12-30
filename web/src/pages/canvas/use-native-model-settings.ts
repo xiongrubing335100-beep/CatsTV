@@ -12,7 +12,7 @@ import type { ImagePromptOptions } from "@/lib/canvas/image-prompt-ratio";
 import type { CanvasCreationSettings, CanvasNodeMetadata } from "@/types/canvas";
 
 const imageRatios = ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9"];
-function staticOptions(provider: LocalCreationProvider | undefined, kind: LocalCreationKind): NativeModelOptions | undefined {
+export function staticOptions(provider: LocalCreationProvider | undefined, kind: LocalCreationKind): NativeModelOptions | undefined {
     if (kind === "image" && (provider === "codex" || provider === "google-flow")) {
         return { ratios: imageRatios, resolutions: ["1K", "2K", "4K"] };
     }
@@ -62,7 +62,7 @@ export type NativeOptionsProps = {
 const optionsKey = (provider: NativeOptionsProps["provider"], kind: LocalCreationKind, model: string) => ["model-options", provider, kind, model] as const;
 const optionsLifetime = 300_000;
 
-function modelOptionsQuery(provider: NativeOptionsProps["provider"], kind: LocalCreationKind, model: string, hasImageReference = false) {
+export function modelOptionsQuery(provider: NativeOptionsProps["provider"], kind: LocalCreationKind, model: string, hasImageReference = false) {
     const edit = hasImageReference && provider === "dreamina" && kind === "image";
     return {
         queryKey: edit ? [...optionsKey(provider, kind, model), "image-edit"] : optionsKey(provider, kind, model),

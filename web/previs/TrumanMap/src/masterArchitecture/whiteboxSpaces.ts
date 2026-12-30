@@ -104,3 +104,4 @@ export const whiteSpaceDesigns: ArchitecturePrototype[] = [
     b.slab(-W / 2, -D / 2, W / 2, D / 2, y0 + 9, .3, [[-7, -9, -5, 9], [-1, -9, 1, 9], [5, -9, 7, 9]], "roof"); for (const x of [-6, 0, 6]) b.box("glass", x, y0 + 9.2, 0, 2.2, .06, 18.2);
   }, ["图书馆", "阅览室", "夹层"]),
 ];
+

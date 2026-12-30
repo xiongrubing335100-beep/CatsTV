@@ -159,6 +159,17 @@ function isHeavyCanvasDocumentWrite(method: string, url: string) {
 }
 
 function send<T>(method: string, url: string, data?: unknown, config?: HttpRequestConfig) {
+    // Safe, idempotent startup reads only. Never replay a write, an HTTP
+    // rejection, a cancellation or a caller with its own timeout policy.
+    if(method==="get" && config?.timeout===undefined && ["/workspace/bootstrap","/workspace/model-config","/canvas-projects"].includes(url)){
+        const read=(timeout:number)=>request<T>(apiClient.request<BackendEnvelope<T>>({method,url,...config,timeout}));
+        return read(12000).catch(async error=>{
+            if(!getTransportFailureKind(error)||config?.signal?.aborted)throw error;
+            await new Promise(resolve=>setTimeout(resolve,200));
+            if(config?.signal?.aborted)throw error;
+            return read(20000);
+        });
+    }
     const timeout = config?.timeout ?? (isHeavyCanvasDocumentWrite(method, url) ? HEAVY_CANVAS_DOCUMENT_TIMEOUT_MS : undefined);
     return request<T>(apiClient.request<BackendEnvelope<T>>({ method, url, data, ...(timeout !== undefined ? { timeout } : {}), ...config }));
 }

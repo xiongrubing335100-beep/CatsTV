@@ -1,3 +1,4 @@
+import { useVideoResultWriter } from "./use-video-result-writer";
 import { derivedResultPosition, findAvailableGenerationGroupPosition, placeNewResultGroup } from "@/lib/canvas/canvas-generation-layout";
 import { sequenceSource } from "@/lib/canvas/canvas-sequence";
 import { renderSequence, type SequenceOutput } from "@/lib/canvas/canvas-sequence-export";
@@ -63,10 +64,12 @@ export type UseCanvasVideoToolsOptions = {
     modal: useAppProps["modal"];
 };
 
-export function useCanvasVideoTools({
+export function useCanvasVideoTools(options: UseCanvasVideoToolsOptions) {
+    const saveVideoResults = useVideoResultWriter(options);
+    const {
     pageUi, projectId, projectIdRef, depthObserversRef, nodesRef, connectionsRef, selectedNodeIdsRef,
     setNodes, setConnections, startUploadStatus, startGenerationRequest, finishGenerationRequest, beginMediaOperation, persistMediaNodes, message, modal,
-}: UseCanvasVideoToolsOptions) {
+    } = options;
     const extractingVideoFramesNodeIdRef = useRef<string | null>(null);
     const mergeVideoRunningRef = useRef(false);
     const [videoCropNodeId, setVideoCropNodeId] = useState<string | null>(null);
@@ -749,7 +752,7 @@ export function useCanvasVideoTools({
     const mergeSelectedVideos = useCallback(() => mergeVideosByIds(Array.from(selectedNodeIdsRef.current)), [mergeVideosByIds, selectedNodeIdsRef]);
 
     return {
-        clearDeletedVideoNodes, videoCropNodeId, setVideoCropNodeId, cropVideoNode, depthCaptureNode, retryDepthCaptureNode,
+        saveVideoResults, clearDeletedVideoNodes, videoCropNodeId, setVideoCropNodeId, cropVideoNode, depthCaptureNode, retryDepthCaptureNode,
         recoverDepthCaptureNodes, closeFrameDialog, extractAudioFromVideo, extractVideoFrameAt, extractVideoFrames,
         extractingVideoFramesNodeId, frameDialogNodeId, setFrameDialogNodeId, mergeSelectedVideos, mergeVideosByIds,
         mergeVideoProgress, segmentRunningMode, inlineTrimNodeId, inlineTrimRunning, setInlineTrimNodeId,

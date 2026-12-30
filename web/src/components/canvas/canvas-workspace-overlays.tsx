@@ -17,6 +17,7 @@ export type PendingConnectionCreate = {
     quick?: boolean;
     batchSourceNodeIds?: string[];
     anchorType?: CanvasNodeTypeId;
+    imageInputs?: boolean;
 };
 
 export function CanvasSelectionToolbar({ anchorRef, containerRef, count, children }: { anchorRef: RefObject<HTMLDivElement | null>; containerRef: RefObject<HTMLDivElement | null>; count: number; children: ReactNode }) {
@@ -160,6 +161,7 @@ function resolveNodePanelWidth(node: CanvasNodeData, viewport: ViewportTransform
 }
 
 export type ConnectionCreateNodeType =
+    | "layers" | "results"
     | CanvasNodeType.Image
     | CanvasNodeType.Text
     | CanvasNodeType.Script
@@ -183,7 +185,7 @@ export function buildConnectionCreateMenuSpec(
     const command = (id: string, label: string, type: ConnectionCreateNodeType, disabledReason?: string): CanvasCreateCommand => ({
         id,
         label,
-        icon: getNodeIcon(type),
+        icon: getNodeIcon(type === "layers" || type === "results" ? CanvasNodeType.Image : type),
         section: "node",
         disabledReason,
         onClick: create(type),
@@ -195,7 +197,7 @@ export function buildConnectionCreateMenuSpec(
         command("audio", "音频", CanvasNodeType.Audio, getDisabledReason(CanvasNodeType.Audio)),
     ];
     if (pending.connection.handleType === "target") {
-        const commands = pending.anchorType === CanvasNodeType.Previs ? baseCommands.filter(item => !item.disabledReason) : baseCommands;
+        const commands = pending.anchorType ? baseCommands.filter(item => !item.disabledReason) : baseCommands;
         return { title: "添加上游输入", commands };
     }
     // A previs consumes a script and scene references. Its exported clips and
@@ -203,20 +205,36 @@ export function buildConnectionCreateMenuSpec(
     if (pending.anchorType && pending.anchorType !== CanvasNodeType.Previs && !getDisabledReason(CanvasNodeType.Previs)) {
         baseCommands.push(command("previs", "AI 白模预演", CanvasNodeType.Previs));
     }
+    const preferred = pending.anchorType === CanvasNodeType.Image ? ["image","video","text"]
+        : pending.anchorType === CanvasNodeType.Video ? ["video","audio","image"]
+        : pending.anchorType === CanvasNodeType.Audio ? ["audio","video","text"] : ["text","image","video"];
+    const rank = (id:string) => preferred.includes(id) ? preferred.indexOf(id) : preferred.length;
+    baseCommands.sort((a,b) => rank(a.id) - rank(b.id));
+    if (pending.imageInputs) baseCommands.unshift(command("layers","图层画板","layers"), command("results","多图预览与结果集","results"));
     const isBatch = Boolean(pending.batchSourceNodeIds && pending.batchSourceNodeIds.length > 1);
     return {
         title: isBatch ? "引用所选节点生成" : "引用该节点生成",
-        commands: baseCommands,
+        commands: pending.anchorType ? baseCommands.filter(item => !item.disabledReason) : baseCommands,
     };
 }
 
-export function CanvasConnectionCreateMenu({ pending, viewport, viewportSize, containerRef, canCreateDrawing: _canCreateDrawing, getDisabledReason, onCreate, onClose }: { pending: PendingConnectionCreate; viewport: ViewportTransform; viewportSize: { width: number; height: number }; containerRef: RefObject<HTMLDivElement | null>; canCreateDrawing?: boolean; getDisabledReason: (type: ConnectionCreateNodeType) => string; onCreate: (type: ConnectionCreateNodeType) => void; onClose: () => void }) {
+export function CanvasConnectionCreateMenu({ onVideoAnalysis, pending, viewport, viewportSize, containerRef, canCreateDrawing: _canCreateDrawing, getDisabledReason, onCreate, onClose }: { onVideoAnalysis?: (mode:"视频拆解"|"逐帧拉片")=>void; pending: PendingConnectionCreate; viewport: ViewportTransform; viewportSize: { width: number; height: number }; containerRef: RefObject<HTMLDivElement | null>; canCreateDrawing?: boolean; getDisabledReason: (type: ConnectionCreateNodeType) => string; onCreate: (type: ConnectionCreateNodeType) => void; onClose: () => void }) {
     const menuRef = useRef<HTMLDivElement>(null);
     const { bringToFront, zIndex } = useCanvasOverlayLayer("connection-create-menu", "var(--z-modal-overlay)");
     const menuWidth = Math.min(234, viewportSize.width - 24);
     const { title, commands } = useMemo(
-        () => buildConnectionCreateMenuSpec(pending, getDisabledReason, onCreate, onClose),
-        [getDisabledReason, onClose, onCreate, pending],
+        () => {
+            const spec=buildConnectionCreateMenuSpec(pending, getDisabledReason, onCreate, onClose);
+            if (onVideoAnalysis && pending.connection.handleType === "source" && !pending.batchSourceNodeIds?.length) {
+                const extra = (["视频拆解","逐帧拉片"] as const).map((label):CanvasCreateCommand=>({
+                    id:label,label,section:"node",icon:getNodeIcon(CanvasNodeType.Video),
+                    onClick:()=>{onClose();onVideoAnalysis(label)}
+                }));
+                spec.commands.unshift(...extra);
+            }
+            return spec;
+        },
+        [getDisabledReason, onClose, onCreate, pending,onVideoAnalysis],
     );
     const menuHeight = 32 + 38 * commands.length;
     const gap = 12;

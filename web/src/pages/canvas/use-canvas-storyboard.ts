@@ -1,3 +1,4 @@
+import {useBoardLocalSubmit,type BoardNative} from "./use-board-local-submit";
 import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { App } from "antd";
 import { nanoid } from "nanoid";
@@ -23,7 +24,7 @@ import {
 import { buildNodeMentionReferences } from "@/lib/canvas/canvas-resource-references";
 import { buildStoryboardAssetCatalog } from "@/lib/canvas/canvas-storyboard-assets";
 import { resolveStoryboardGenerationContext } from "@/lib/canvas/canvas-storyboard-context";
-import { storyboardCostTargets } from "@/lib/canvas/canvas-storyboard-cost";
+import { boardOverrides, storyboardCostTargets } from "@/lib/canvas/canvas-storyboard-cost";
 import { isSharedVideoOutput, sharedStoryboardVideoIds, uniqueStoryboardVideoRows } from "@/lib/canvas/canvas-storyboard-videos";
 import { reconcileStoryboardTargetConnections, storyboardComposerContent, storyboardRowReferenceNodeIds, syncBoundStoryboardNodesForRows } from "@/lib/canvas/canvas-storyboard-materializer";
 import { generationErrorMessage } from "@/lib/generation-error";
@@ -48,6 +49,7 @@ import {
 } from "@/types/canvas";
 
 type UseCanvasStoryboardOptions = {
+    nativeGeneration: BoardNative;
     pageUi: CanvasPageUiStoreHook;
     projectId: string;
     addedSkills: Skill[];
@@ -66,6 +68,7 @@ const NODE_STATUS_SUCCESS = "success" as const;
 const NODE_STATUS_ERROR = "error" as const;
 
 export function useCanvasStoryboard({
+    nativeGeneration,
     pageUi,
     projectId,
     addedSkills,
@@ -77,6 +80,7 @@ export function useCanvasStoryboard({
     startGenerationRequest,
     finishGenerationRequest,
 }: UseCanvasStoryboardOptions) {
+    const submitLocal = useBoardLocalSubmit(nativeGeneration,nodesRef);
     const { message, modal } = App.useApp();
     const effectiveConfig = useEffectiveConfig();
     const localMode = workspaceCapabilities().local;
@@ -330,6 +334,7 @@ export function useCanvasStoryboard({
             const imageNode = existing
                 ? { ...existing, metadata: { ...existingMetadata, prompt, composerContent, ...storyboardPromptTemplateMetadata(row, "image"), workflowKind: "shot" as const, workflowTitle: `镜头 ${row.shotNumber} 分镜图`, shotIndex: row.shotNumber } }
                 : createCanvasNode(CanvasNodeType.Image, { x: startX + imageSpec.width / 2, y: scriptNode.position.y + index * (imageSpec.height + 36) + imageSpec.height / 2 }, { prompt, composerContent, ...storyboardPromptTemplateMetadata(row, "image"), workflowKind: "shot", workflowTitle: `镜头 ${row.shotNumber} 分镜图`, shotIndex: row.shotNumber, status: NODE_STATUS_IDLE });
+            if (row.boardSettings) imageNode.metadata = {...imageNode.metadata,...boardOverrides(row,"image")};
             if (!existing) {
                 imageNode.title = `镜头 ${row.shotNumber} · 分镜图`;
                 imageNode.position = placeNewResultGroup(nextNodes, [imageNode])[0].position;
@@ -348,6 +353,7 @@ export function useCanvasStoryboard({
             metadata: {
                 ...scriptNode.metadata,
                 storyboard: {
+                    ...scriptNode.metadata?.storyboard,
                     rows: (scriptNode.metadata?.storyboard?.rows || []).map((row) => ({ ...row, imageNodeId: imageNodeByRowId.get(row.id) || row.imageNodeId })),
                     visibleColumns: scriptNode.metadata?.storyboard?.visibleColumns || ["shotNumber", "durationSeconds", "videoMotionPrompt", "dialogue", "assets"],
                     referenceNodeIds: scriptNode.metadata?.storyboard?.referenceNodeIds || [],
@@ -380,20 +386,23 @@ export function useCanvasStoryboard({
         const missing = rows.filter((row) => !(row.imageGenerationPrompt || row.plotDescription).trim());
         if (missing.length) return message.warning(`有 ${missing.length} 个镜头缺少画面描述或图片提示词`);
         const imageModel = buildGenerationConfig(effectiveConfig, undefined, "image").model;
-        if (!isAiConfigReady(effectiveConfig, imageModel)) {
-            promptModelSetup(modal, "生成分镜图");
-            return;
-        }
         const activeNodeIds = activeGenerationBatchNodeIds(scriptNode, "storyboard_image");
         const targetRows = rows.filter((row) => {
             const imageNode = row.imageNodeId ? nodesRef.current.find((node) => node.id === row.imageNodeId && node.type === CanvasNodeType.Image) : undefined;
             return !imageNode?.metadata?.content && (!imageNode || !activeNodeIds.has(imageNode.id));
         });
         if (!targetRows.length) return message.info("所选分镜图已生成或正在生成");
+        const materialize = () => ensureScriptImageNodes(nodeId,targetRows.map(r=>r.id)).map(t=>({rowId:t.row.id,nodeId:t.node.id}));
+        if(await submitLocal("image",scriptNode,targetRows,storyboardLifetime.current.signal,materialize))return;
+        if (targetRows.some(row => !isAiConfigReady(effectiveConfig, row.boardSettings?.imageModel || imageModel))) {
+            promptModelSetup(modal, "生成分镜图");
+            return;
+        }
         if (!await confirmGenerationSubmission(targetRows.length, imageModel, "图片生成", storyboardCostTargets(effectiveConfig, "image", scriptNode, targetRows, nodesRef.current, connectionsRef.current))) return;
-        const targets = ensureScriptImageNodes(nodeId, targetRows.map((row) => row.id));
-        if (enqueueGenerationBatch(nodeId, "storyboard_image", targets.map((target) => ({ rowId: target.row.id, nodeId: target.node.id })))) message.success("分镜图已加入生成队列");
-    }, [connectionsRef, effectiveConfig, enqueueGenerationBatch, ensureScriptImageNodes, confirmGenerationSubmission, isAiConfigReady, message, nodesRef]);
+        if (storyboardLifetime.current.signal.aborted || !equalSerializedValue(nodesRef.current.find(n=>n.id===nodeId)?.metadata?.storyboard,scriptNode.metadata?.storyboard)) return message.warning("分镜已变化，请重新确认");
+        const targets = materialize();
+        if (enqueueGenerationBatch(nodeId, "storyboard_image", targets)) message.success("分镜图已加入生成队列");
+    }, [submitLocal, connectionsRef, effectiveConfig, enqueueGenerationBatch, ensureScriptImageNodes, confirmGenerationSubmission, isAiConfigReady, message, nodesRef]);
 
     const materializeVideoNodes = useCallback((scriptNode: CanvasNodeData, rows: StoryboardRow[], mode?: "text_to_video" | "image_to_video") => {
         const videoSpec = NODE_DEFAULT_SIZE[CanvasNodeType.Video];
@@ -434,7 +443,7 @@ export function useCanvasStoryboard({
                 ...videoNode,
                 title: existing?.title || `镜头 ${row.shotNumber} · 视频`,
                 metadata: {
-                    ...metadata, prompt, composerContent, model: videoModel, ...storyboardPromptTemplateMetadata(row, "video"),
+                    ...metadata, prompt, composerContent, model: videoModel, ...boardOverrides(row,"video"), ...storyboardPromptTemplateMetadata(row, "video"),
                     workflowKind: "shot", workflowTitle: `镜头 ${row.shotNumber} 视频`, shotIndex: row.shotNumber,
                     generationMode: "video", videoEditOperation: operation, seconds: String(row.durationSeconds),
                     ...(mode ? { videoStartFrameNodeId: mode === "image_to_video" ? row.imageNodeId : undefined } : {}),
@@ -500,6 +509,7 @@ export function useCanvasStoryboard({
         }
         const targetRows = pending.filter((row) => (row.videoNodeId && sharedIds.has(row.videoNodeId)) || mode === "image_to_video" || Boolean((row.videoMotionPrompt || row.plotDescription).trim()));
         if (!targetRows.length) return message.warning("请先补充镜头画面描述");
+        if(!shared.length && await submitLocal("video",script,targetRows,storyboardLifetime.current.signal,()=>materializeVideoNodes(script,targetRows,mode).targets,mode==="image_to_video"))return;
         const missingFrames = targetRows.filter((row) => {
             const sharedNode = row.videoNodeId && sharedIds.has(row.videoNodeId) ? byId.get(row.videoNodeId) : undefined;
             if ((sharedNode ? sharedNode.metadata?.videoEditOperation : mode) !== "image_to_video") return false;
@@ -533,7 +543,7 @@ export function useCanvasStoryboard({
         const { targets } = materializeVideoNodes(current, targetRows, mode);
         if (mode === "text_to_video") pageUi.getState().setSelectedNodeIds(new Set(targets.map((target) => target.nodeId)));
         if (enqueueGenerationBatch(nodeId, "storyboard_video", targets)) message.success("镜头视频已加入生成队列");
-    }, [connectionsRef, confirmGenerationSubmission, effectiveConfig, enqueueGenerationBatch, isAiConfigReady, materializeVideoNodes, message, nodesRef, pageUi]);
+    }, [submitLocal, connectionsRef, confirmGenerationSubmission, effectiveConfig, enqueueGenerationBatch, isAiConfigReady, materializeVideoNodes, message, nodesRef, pageUi]);
 
     const createAndGenerateScriptVideos = useCallback((nodeId: string, rowIds?: string[]) => submitScriptVideos(nodeId, rowIds, "text_to_video"), [submitScriptVideos]);
     const generateScriptVideos = useCallback((nodeId: string, rowIds: string[]) => submitScriptVideos(nodeId, rowIds, "image_to_video"), [submitScriptVideos]);

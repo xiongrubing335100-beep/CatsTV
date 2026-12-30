@@ -105,3 +105,4 @@ export function legs(roots: Triple[], feet: Triple[], width: number, color = "#9
   });
   return parts;
 }
+

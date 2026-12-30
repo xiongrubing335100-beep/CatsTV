@@ -5,6 +5,7 @@ import {
     assistantGoalProjectKey, assistantGoalProjectsKey, steerAssistantGoalTask,
     type AssistantGoalProject, type AssistantGoalTask,
 } from "@/services/api/agent-assistant";
+import {budgetCanvasStream} from "@/services/canvas-stream-budget";
 import { watchAssistantGoalCollaboration, type AssistantGoalCollaborationEvent } from "@/services/api/assistant-goal-collaboration";
 import { ApiError } from "@/services/api/request";
 import { refreshLocalCanvasProjectIfChanged } from "@/services/local-workspace-repository";
@@ -71,19 +72,21 @@ export function useCanvasAgentMotion(
             controller = undefined;
             clearTimeout(timer);
         };
+        let release:(()=>void)|undefined;
         const syncVisibility = () => {
-            if (document.hidden) stop();
-            else if (!controller) {
-                controller = new AbortController();
-                backoff = 750;
+            if (document.hidden) {release?.();release=undefined}
+            else if (!release) release=budgetCanvasStream("presence",()=>{
+                controller=new AbortController();
+                backoff=750;
                 void connect(controller.signal);
-            }
+                return stop;
+            });
         };
         syncVisibility();
         document.addEventListener("visibilitychange", syncVisibility);
         return () => {
             document.removeEventListener("visibilitychange", syncVisibility);
-            stop();
+            release?.();
         };
     }, [canvasId, enabled, queryClient]);
 

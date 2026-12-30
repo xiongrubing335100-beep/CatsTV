@@ -8,6 +8,19 @@ import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type Storyb
 /** 分镜批量生成的四条路径；每条路径提交的节点和参考素材不同。 */
 export type StoryboardCostFlow = "image" | "action_board" | "text_to_video" | "image_to_video";
 
+// Apply the same overrides to the estimate and the queued node.
+export function boardOverrides(row: StoryboardRow, kind: "image" | "video") {
+    const options = row.boardSettings;
+    if (!options) return {};
+    const model = kind === "image" ? options.imageModel : options.videoModel;
+    return {
+        ...(model ? {model} : {}),
+        ...(options.ratio ? {size:options.ratio} : {}),
+        ...(kind === "image" && options.imageCount ? {count:options.imageCount} : {}),
+        ...(kind === "video" && options.resolution ? {vquality:options.resolution} : {}),
+    };
+}
+
 function submittedNode(flow: StoryboardCostFlow, row: StoryboardRow, nodes: CanvasNodeData[]) {
     if (flow === "action_board") return nodes.find((node) => node.type === CanvasNodeType.Image && node.metadata?.workflowKind === "action_board" && node.metadata.shotIndex === row.shotNumber);
     const id = flow === "image" ? row.imageNodeId : row.videoNodeId;
@@ -35,8 +48,10 @@ export function storyboardCostTargets(
         const existing = submittedNode(flow, row, nodes);
         const shared = existing && sharedIds?.has(existing.id);
         const node = kind === "video" && !shared
-            ? { ...existing, type: CanvasNodeType.Video, metadata: { ...existing?.metadata, model: videoModel, seconds: String(row.durationSeconds) } } as CanvasNodeData
-            : existing;
+            ? { ...existing, type: CanvasNodeType.Video, metadata: { ...existing?.metadata, model: videoModel, ...boardOverrides(row,"video"), seconds: String(row.durationSeconds) } } as CanvasNodeData
+            : flow === "image" && row.boardSettings
+                ? {...existing, type:CanvasNodeType.Image, metadata:{...existing?.metadata,...boardOverrides(row,"image")}} as CanvasNodeData
+                : existing;
         const generation = buildGenerationConfig(config, node, kind);
         // 合拍视频和动作板沿用节点实际连线，单镜按提交时写回的参考计。
         const references = flow === "action_board" || shared

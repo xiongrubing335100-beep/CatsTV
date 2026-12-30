@@ -17,6 +17,7 @@ import { activeImageHistoryIndex, resolveCanvasNodeImageHistory } from "@/lib/ca
 import { loadCanvasDrawingPreview } from "@/lib/canvas/canvas-drawing-storage";
 import { prewarmCanvasLodThumbnails } from "@/lib/canvas/canvas-lod-thumbnails";
 import { canvasNodeVideoPreviewUrl, inferVideoHasAudio } from "@/lib/canvas/canvas-media-preview";
+import { hasEditableVideo } from "@/mai/video/videoActions";
 import { bindCanvasVideoHoverPreview } from "@/lib/canvas/canvas-video-hover-preview";
 import { canvasVideoPresentationState } from "@/lib/canvas/canvas-video-presentation";
 import { buildLibTVVideoSourceUrl } from "@/lib/canvas/libtv-import";
@@ -130,6 +131,7 @@ export function CanvasNodeContent(props: CanvasNodeContentProps) {
     const pluginStates = usePluginStore((state) => state.pluginStates);
     const runtimeStatuses = usePluginStore((state) => state.runtimeStatuses);
     const operation = useOperationProgress(state => canvasNodeOperation(state.entries, props.projectId, props.node.id, props.node.metadata?.taskId));
+    if(props.node.metadata?.analysisPanel) return <Suspense fallback={null}><AnalysisNode node={props.node}/></Suspense>;
     if (props.node.type === CanvasNodeType.Upscale) return <UpscaleNodeContent node={props.node} theme={props.theme} />;
     if (isFileUploadOverlayActive(props.node.metadata)) return <CanvasFileUploadContent node={props.node} theme={props.theme} reduceMotion={props.reduceMediaEffects} />;
     if (operation) return <CanvasNodeGenerationProgress node={props.node} theme={props.theme} operation={operation} onOpenTaskDetails={props.onOpenTaskDetails} onCancelTask={props.onCancelTask} />;
@@ -472,7 +474,12 @@ function skillOutputModeLabel(mode?: string) {
     return "文本";
 }
 
+const AnalysisNode = lazy(()=>import("@/mai/video/AnalysisNode"));
+const Inpaint = lazy(() => import("@/mai/components/nodes/Inpaint"));
+const ImageWorkspace = lazy(() => import("./image-workspace"));
 function ImageNodeContent(props: CanvasNodeContentProps) {
+    if (props.node.metadata?.inpaint) return <Suspense fallback={null}><Inpaint node={props.node} readOnly={props.readOnly} /></Suspense>;
+    if (props.node.metadata?.imageWorkspace) return <Suspense fallback={null}><ImageWorkspace node={props.node} readOnly={props.readOnly} /></Suspense>;
     if (props.isBatchRoot && (!props.node.metadata?.content || props.node.metadata?.status === "loading")) {
         const content = props.node.metadata?.status === "loading"
             ? <CanvasNodeGenerationProgress node={props.node} theme={props.theme} onOpenTaskDetails={props.onOpenTaskDetails} />
@@ -504,12 +511,12 @@ function EmptyImageContent({ node, theme, readOnly, isBatchRoot, batchCount, bat
     return content;
 }
 
-function VideoNodeContent({ node, theme, readOnly, mediaActive = false, onMediaPlayRequest }: CanvasNodeContentProps) {
+function VideoNodeContent({ node, theme, readOnly, mediaActive = false, onMediaPlayRequest, embedded = false }: CanvasNodeContentProps & { embedded?: boolean }) {
     if (node.metadata?.workflowKind === "video_retake") {
         return <VideoRetakeNodeContent node={node} theme={theme} mediaActive={mediaActive} onMediaPlayRequest={onMediaPlayRequest} />;
     }
     const playerBoxRef = useRef<HTMLDivElement>(null);
-    const { updateMediaNode } = useCanvasNodeActions();
+    const { updateMediaNode, captureVideoFrame } = useCanvasNodeActions();
     const { url, loading, error, compatible, requestCompatible, retry, retryEpoch } = useVideoPlaybackUrl(node, mediaActive);
     const subtitleEntries = node.metadata?.subtitleEntries || [];
     const subtitleStyle = node.metadata?.subtitleStyle || createDefaultSubtitleStyle();
@@ -603,6 +610,7 @@ function VideoNodeContent({ node, theme, readOnly, mediaActive = false, onMediaP
     const activeEntry = subtitleEntries.find((entry) => currentTimeMs >= entry.startMs && currentTimeMs < entry.endMs);
     const activeHighlight = activeEntry ? (node.metadata?.subtitleHighlights || []).find((item) => item.entryIndex === activeEntry.index) : undefined;
     const previewError = error || (playbackError ? "视频暂时无法播放预览，请重新加载。原文件仍可下载和使用。" : "");
+    const capture = !embedded && !readOnly && hasEditableVideo(node) && captureVideoFrame ? () => captureVideoFrame(node) : undefined;
     const presentation = canvasVideoPresentationState({ active: mediaActive, hasSource: Boolean(url), firstFramePresented, failed: Boolean(previewError) });
 
     return (
@@ -612,15 +620,16 @@ function VideoNodeContent({ node, theme, readOnly, mediaActive = false, onMediaP
         }}>
             {node.metadata?.outputParameterWarning ? <div role="status" className="absolute left-2 right-2 top-2 z-[var(--node-z-overlay)] rounded-md px-3 py-2 text-xs leading-relaxed" style={{ background: theme.node.panel, color: theme.node.text }}>{node.metadata.outputParameterWarning}</div> : null}
             <div className={`absolute inset-0 ${presentation.showPoster ? "opacity-100" : "opacity-0"}`}>
-                <InactiveVideoPreview node={node} theme={theme} onPlay={() => onMediaPlayRequest?.(node.id)} hoverEnabled={!mediaActive} hydrateEnabled={!mediaActive} showPlayButton={!mediaActive} />
+                <InactiveVideoPreview node={node} theme={theme} onCapture={!mediaActive ? capture : undefined} onPlay={() => onMediaPlayRequest?.(node.id)} hoverEnabled={!mediaActive} hydrateEnabled={!mediaActive} showPlayButton={!mediaActive} />
             </div>
             {presentation.showLoading ? <div role="status" className="pointer-events-none absolute inset-0 z-[var(--node-z-overlay)] flex flex-col items-center justify-center gap-2 bg-black/15 text-white/75"><LoaderCircle className="size-5 animate-spin" /><span className="text-xs">{loading ? "正在准备视频预览" : "正在加载视频"}</span></div> : null}
             {previewError ? <div role="status" className="absolute inset-0 z-[var(--node-z-overlay)] flex flex-col items-center justify-center gap-3 bg-black/80 px-4 text-center text-xs text-white/80"><span>{previewError}</span><button type="button" data-canvas-no-zoom className="rounded border px-3 py-1 focus-visible:outline" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); setPlaybackError(false); retry(); }}>重新加载</button></div> : null}
             {mediaActive && url ? (
-                <div className={`absolute ${presentation.showVideo ? "opacity-100" : "pointer-events-none opacity-0"}`} style={{ width: fitWidth, height: Math.round(fitHeight) }}>
+                <div className={`group/active-video absolute ${presentation.showVideo ? "opacity-100" : "pointer-events-none opacity-0"}`} style={{ width: fitWidth, height: Math.round(fitHeight) }}>
                     <CanvasNodeVideoPlayer key={retryEpoch} src={url} mimeType={compatible ? "video/mp4" : node.metadata?.mimeType} title={node.title || "视频"} hasAudio={inferVideoHasAudio(node.metadata)} autoPlay preload="metadata" brandColor={theme.accent.primary} className="h-full w-full rounded-[var(--node-radius)] bg-black" dataCanvasNoZoom onFirstFramePresented={() => { setFirstFramePresented(true); recordCanvasVideoDiagnostic(node, "first_frame", playerBoxRef.current?.querySelector("video")); }} onError={recoverVideoPlayback}>
                         {activeEntry && activeEntry.text.trim() ? <CanvasSubtitleOverlay text={activeEntry.text} highlight={activeHighlight} style={subtitleStyle} /> : null}
                     </CanvasNodeVideoPlayer>
+                    {capture && presentation.showVideo && <CaptureFrameButton onCapture={capture} active />}
                 </div>
             ) : null}
         </div>
@@ -640,7 +649,7 @@ function VideoRetakeNodeContent({ node, theme, mediaActive = false, onMediaPlayR
     return (
         <div className="flex h-full w-full flex-col overflow-hidden rounded-[var(--node-radius)] bg-black text-white">
             <div className="relative min-h-0 flex-[0.78] overflow-hidden">
-                <VideoNodeContent {...({ node: playbackNode, theme, mediaActive, onMediaPlayRequest } as CanvasNodeContentProps)} />
+                <VideoNodeContent embedded {...({ node: playbackNode, theme, mediaActive, onMediaPlayRequest } as CanvasNodeContentProps)} />
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[var(--node-z-overlay)] space-y-1 bg-gradient-to-t from-black/85 to-transparent px-3 pb-2 pt-8 text-[var(--fs-tiny)]">
                     <div className="flex items-center justify-between"><span>回放进度</span><span>{Math.round(progress)}s</span></div>
                     <input aria-label="回放进度" className="pointer-events-auto h-1 w-full accent-white" type="range" min={0} max={Math.max(1, Math.round((node.metadata?.durationMs || 1000) / 1000))} value={Math.min(progress, Math.max(1, Math.round((node.metadata?.durationMs || 1000) / 1000)))} onChange={(event) => setProgress(Number(event.target.value))} />
@@ -678,7 +687,13 @@ function AudioNodeContent({ node, theme, readOnly }: CanvasNodeContentProps) {
     return <CanvasAudioPlayer node={node} theme={theme} />;
 }
 
-export function InactiveVideoPreview({ node, theme, onPlay, hoverEnabled = true, hydrateEnabled = true, showPlayButton = true }: Pick<CanvasNodeContentProps, "node" | "theme"> & { onPlay: () => void; hoverEnabled?: boolean; hydrateEnabled?: boolean; showPlayButton?: boolean }) {
+function CaptureFrameButton({onCapture,active}:{onCapture:()=>void;active?:boolean}) {
+    return <button type="button" data-canvas-no-drag
+        className={`absolute right-2 z-[var(--node-z-overlay)] rounded-full bg-black/30 px-2 py-1 text-[10px] font-medium text-white opacity-0 backdrop-blur transition-opacity hover:bg-black/60 focus-visible:opacity-100 ${active?"bottom-10 group-hover/active-video:opacity-100":"bottom-2 hidden group-has-[video[data-canvas-hover-preview]]/video-preview:block group-hover/video-preview:opacity-100"}`}
+        onPointerDown={event=>event.stopPropagation()} onClick={event=>{event.stopPropagation();onCapture();}}>截取当前帧</button>;
+}
+
+export function InactiveVideoPreview({ node, theme, onPlay, onCapture, hoverEnabled = true, hydrateEnabled = true, showPlayButton = true }: Pick<CanvasNodeContentProps, "node" | "theme"> & { onPlay: () => void; onCapture?: () => void; hoverEnabled?: boolean; hydrateEnabled?: boolean; showPlayButton?: boolean }) {
     const previewRef = useRef<HTMLDivElement>(null);
     const nearViewport = useNearViewport(previewRef);
     const [memoryMode] = useCanvasMemoryMode();
@@ -744,10 +759,12 @@ export function InactiveVideoPreview({ node, theme, onPlay, hoverEnabled = true,
                 fallback={<InactiveMediaCard icon={showPlayButton ? null : <Video className="size-7" />} reserveCenterOverlay={showPlayButton} title={node.title || "视频"} hint="首帧暂不可用，点击播放视频" theme={theme} />}
                 loadingFallback={<InactiveMediaCard icon={showPlayButton ? null : <Video className="size-7" />} reserveCenterOverlay={showPlayButton} title={node.title || "视频"} hint="正在读取首帧" theme={theme} />}
             />
+            {onCapture && <CaptureFrameButton onCapture={onCapture}/>}
             {showPlayButton ? <VideoPreviewPlayButton title={node.title || "视频"} onPlay={onPlay} /> : null}
         </div>;
     }
     return <div ref={previewRef} className="group/video-preview relative size-full">
+        {onCapture && <CaptureFrameButton onCapture={onCapture}/>}
         <InactiveMediaCard
             icon={showPlayButton ? <VideoPreviewPlayButton title={node.title || "视频"} onPlay={onPlay} inline /> : <Video className="size-7" />}
             iconOpaque={showPlayButton}

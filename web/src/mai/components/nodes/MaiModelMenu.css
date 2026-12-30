@@ -1,0 +1,326 @@
+/* 方案 A：极简分段双栏（左精简渠道列 + 右模型主区与轻搜索） */
+.mai-board-model.model-channel-split {
+    display: flex;
+    flex-direction: row;
+    min-height: 0;
+    overflow: hidden;
+    padding: 0 !important;
+}
+:where(.mai-board-model) .model-channel-rail {
+    width: 108px;
+    flex: 0 0 108px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-right: 1px solid rgba(0, 0, 0, 0.07);
+    background: rgba(0, 0, 0, 0.018);
+    user-select: none;
+}
+:where(.mai-board-model) .model-channel-rail.is-dark {
+    border-right-color: rgba(255, 255, 255, 0.07);
+    background: rgba(255, 255, 255, 0.02);
+}
+:where(.mai-board-model) .model-channel-rail-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 6px 5px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    --scroll-fade-top: 0px;
+    --scroll-fade-bottom: 22px;
+    -webkit-mask-image: linear-gradient(
+        to bottom,
+        transparent 0%,
+        #000 var(--scroll-fade-top),
+        #000 calc(100% - var(--scroll-fade-bottom)),
+        transparent 100%
+    );
+    mask-image: linear-gradient(
+        to bottom,
+        transparent 0%,
+        #000 var(--scroll-fade-top),
+        #000 calc(100% - var(--scroll-fade-bottom)),
+        transparent 100%
+    );
+}
+:where(.mai-board-model) .model-channel-rail-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-height: 29px;
+    padding: 4px 8px 4px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: rgba(24, 24, 27, 0.5);
+    font-size: 12px;
+    line-height: 1.3;
+    text-align: left;
+    cursor: pointer;
+    transition: background 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+:where(.mai-board-model) .model-channel-rail.is-dark .model-channel-rail-item {
+    color: rgba(255, 255, 255, 0.48);
+}
+:where(.mai-board-model) .model-channel-rail-item:hover {
+    background: rgba(0, 0, 0, 0.045);
+    color: #18181b;
+}
+:where(.mai-board-model) .model-channel-rail.is-dark .model-channel-rail-item:hover {
+    background: rgba(255, 255, 255, 0.06);
+    color: rgba(255, 255, 255, 0.9);
+}
+:where(.mai-board-model) .model-channel-rail-item.is-active {
+    background: rgba(0, 0, 0, 0.075);
+    color: #18181b;
+    font-weight: 500;
+}
+:where(.mai-board-model) .model-channel-rail.is-dark .model-channel-rail-item.is-active {
+    background: rgba(255, 255, 255, 0.11);
+    color: #ffffff;
+    font-weight: 500;
+}
+:where(.mai-board-model) .model-channel-rail-item:focus-visible {
+    outline: 2px solid #9696a3;
+    outline-offset: -2px;
+}
+:where(.mai-board-model) .model-channel-rail-indicator {
+    position: absolute;
+    left: 2px;
+    top: 7px;
+    bottom: 7px;
+    width: 2px;
+    border-radius: 999px;
+    background: #18181b;
+}
+:where(.mai-board-model) .model-channel-rail.is-dark .model-channel-rail-indicator {
+    background: #f4f4f5;
+}
+:where(.mai-board-model) .model-channel-rail-label {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+:where(.mai-board-model) .model-channel-rail-foot {
+    flex-shrink: 0;
+    padding: 4px 5px 5px;
+}
+:where(.mai-board-model) .model-channel-rail-manage {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    width: 100%;
+    height: 26px;
+    padding: 0 7px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: rgba(24, 24, 27, 0.48);
+    font-size: 11px;
+    cursor: pointer;
+    transition: background 140ms ease, color 140ms ease;
+}
+:where(.mai-board-model) .model-channel-rail.is-dark .model-channel-rail-manage {
+    color: rgba(255, 255, 255, 0.45);
+}
+:where(.mai-board-model) .model-channel-rail-manage:hover {
+    background: rgba(0, 0, 0, 0.05);
+    color: #18181b;
+}
+:where(.mai-board-model) .model-channel-rail.is-dark .model-channel-rail-manage:hover {
+    background: rgba(255, 255, 255, 0.07);
+    color: #f4f4f5;
+}
+:where(.mai-board-model) .model-channel-rail-manage-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+:where(.mai-board-model) .model-channel-rail-hidden-badge {
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.78;
+}
+:where(.mai-board-model) .model-channel-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 5px 5px 0;
+}
+/* 方案三底部 API 路由脚注：负外边距贴齐左右边界与外框底边，消除 5px/8px 留白空隙 */
+:where(.mai-board-model) .model-channel-main [data-gen-model-api-footer="true"] {
+    margin-left: -5px;
+    margin-right: -5px;
+    padding-left: 10px;
+    padding-right: 10px;
+}
+[data-gen-node-portal-dropdown="true"]:not(.model-channel-split) [data-gen-model-api-footer="true"] {
+    margin-left: -8px;
+    margin-right: -8px;
+    margin-bottom: -8px;
+    padding-left: 12px;
+    padding-right: 12px;
+}
+.mai-board-model.model-channel-split .model-channel-main [data-dropdown-list-scroll],
+:where(.mai-board-model) .model-channel-menu [data-dropdown-list-scroll],
+:where(.mai-board-model) .node-dropdown-menu [data-dropdown-list-scroll] {
+    padding-top: 2px;
+    padding-bottom: 14px;
+    --scroll-fade-top: 0px;
+    --scroll-fade-bottom: 24px;
+    -webkit-mask-image: linear-gradient(
+        to bottom,
+        transparent 0%,
+        #000 var(--scroll-fade-top),
+        #000 calc(100% - var(--scroll-fade-bottom)),
+        transparent 100%
+    );
+    mask-image: linear-gradient(
+        to bottom,
+        transparent 0%,
+        #000 var(--scroll-fade-top),
+        #000 calc(100% - var(--scroll-fade-bottom)),
+        transparent 100%
+    );
+}
+:where(.mai-board-model) .model-channel-subbar {
+    flex-shrink: 0;
+    min-height: 34px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: -5px -5px 2px;
+    padding: 6px 7px 3px;
+}
+:where(.mai-board-model) .model-channel-subbar-search {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+:where(.mai-board-model) .model-channel-subbar-switcher {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+:where(.mai-board-model) .model-channel-subbar-switcher.is-compact {
+    flex: 0 0 auto;
+    max-width: 132px;
+}
+:where(.mai-board-model) .model-channel-subbar .model-menu-switcher,
+:where(.mai-board-model) .model-channel-minimal-head .model-menu-switcher {
+    padding: 0;
+    gap: 5px;
+}
+:where(.mai-board-model) .model-channel-subbar .model-menu-switcher-trigger,
+:where(.mai-board-model) .model-channel-minimal-head .model-menu-switcher-trigger {
+    min-height: 24px;
+    padding: 2px 7px;
+    font-size: 11px;
+    border-radius: 7px;
+}
+
+/* 轻量搜索输入框（方案 A / B / C 共用） */
+:where(.mai-board-model) .model-channel-search {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 7px;
+    background: rgba(0, 0, 0, 0.045);
+    color: #18181b;
+}
+:where(.mai-board-model) .model-channel-search.is-dark {
+    background: rgba(255, 255, 255, 0.055);
+    color: #f4f4f5;
+}
+:where(.mai-board-model) .model-channel-search-icon {
+    flex-shrink: 0;
+    opacity: 0.45;
+}
+:where(.mai-board-model) .model-channel-search-input {
+    width: 100%;
+    min-width: 0;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: inherit;
+    font-size: 11px;
+    line-height: 1.2;
+}
+:where(.mai-board-model) .model-channel-search-input::placeholder {
+    color: rgba(24, 24, 27, 0.4);
+}
+:where(.mai-board-model) .model-channel-search.is-dark .model-channel-search-input::placeholder {
+    color: rgba(244, 244, 245, 0.38);
+}
+:where(.mai-board-model) .model-channel-search-clear {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    opacity: 0.5;
+    cursor: pointer;
+}
+:where(.mai-board-model) .model-channel-search-clear:hover {
+    opacity: 1;
+}
+
+/* 星标置顶 + 方案 C 同系列折叠 + 来源渠道微标 */
+:where(.mai-board-model) .model-minimal-star {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    color: currentColor;
+    opacity: 0;
+    cursor: pointer;
+    transition: opacity 140ms ease, color 140ms ease;
+}
+:where(.mai-board-model) .model-minimal-row:hover .model-minimal-star,
+:where(.mai-board-model) .model-minimal-row:focus-within .model-minimal-star {
+    opacity: 0.42;
+}
+:where(.mai-board-model) .model-minimal-star:hover {
+    opacity: 1 !important;
+    color: #eab308;
+}
+:where(.mai-board-model) .model-minimal-star.is-starred {
+    opacity: 0.9;
+    color: #eab308;
+}
+:where(.mai-board-model) .model-minimal-channel-badge {
+    flex-shrink: 0;
+    font-size: 10px;
+    line-height: 1;
+    padding: 3px 5px;
+    border-radius: 5px;
+    background: rgba(0, 0, 0, 0.055);
+    color: rgba(24, 24, 27, 0.56);
+}
+:where(.mai-board-model) .model-minimal-channel-badge.is-dark {
+    background: rgba(255, 255, 255, 0.07);
+    color: rgba(244, 244, 245, 0.56);
+}

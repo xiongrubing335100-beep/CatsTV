@@ -1,5 +1,5 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
-import { Link2 } from "lucide-react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+
 
 import { CanvasConnectionPaths, canvasConnectionPath } from "@/components/canvas/canvas-connections";
 import { canvasNodeDragGeometry, subscribeCanvasNodeDragPreview, type CanvasNodeDragPreview } from "@/lib/canvas/canvas-live-viewport";
@@ -57,7 +57,7 @@ type CanvasProjectWorldLayersProps = {
     mentionReferencesByNodeId: Map<string, CanvasResourceReference[]>;
     mediaEffectsDisabledNodeId?: string | null;
     selectedNodeBounds: NodeBounds;
-    batchSourceNodeIds: string[];
+    batchDials: ReactNode;
     batchConnectionPreview: CanvasBatchConnectionPreview | null;
     selectionBoundsElementRef: RefObject<HTMLDivElement | null>;
     renderCanvasNodeContent: (node: CanvasNodeData) => ReactNode;
@@ -88,7 +88,7 @@ type CanvasProjectWorldLayersProps = {
     onReplaceMedia: (node: CanvasNodeData) => void;
     onOpenTextEditor: (node: CanvasNodeData) => void;
     onOpenDrawing: (node: CanvasNodeData) => void;
-    onStartBatchConnection: (event: ReactPointerEvent, sourceNodeIds: string[]) => void;
+
     imageCropNodeId?: string | null;
     onCancelImageCrop?: () => void;
     onConfirmImageCrop?: (node: CanvasNodeData, crop: CanvasImageCropRect) => void | Promise<void>;
@@ -327,43 +327,9 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
                         height: props.selectedNodeBounds.height + 24 / viewportScale,
                     }}
                 >
-                    {props.batchSourceNodeIds.length > 0 ? (
-                        <BatchConnectionHandle
-                            scale={viewportScale}
-                            count={props.batchSourceNodeIds.length}
-                            active={Boolean(props.batchConnectionPreview)}
-                            onPointerDown={(event) => props.onStartBatchConnection(event, props.batchSourceNodeIds)}
-                        />
-                    ) : null}
+                    {props.batchDials}
                 </div>
             ) : null}
         </>
     );
 });
-
-function BatchConnectionHandle({ scale, count, active, onPointerDown }: { scale: number; count: number; active: boolean; onPointerDown: (event: ReactPointerEvent) => void }) {
-    const inverseScale = 1 / Math.max(scale, 0.05);
-    const buttonStyle: CSSProperties = {
-        right: -18 * inverseScale,
-        top: "50%",
-        width: 30 * inverseScale,
-        height: 30 * inverseScale,
-        background: active ? "var(--workspace-accent)" : "var(--workspace-surface-strong)",
-        borderColor: active ? "var(--workspace-accent)" : "var(--workspace-border)",
-        color: active ? "var(--workspace-accent-foreground)" : "var(--foreground)",
-    };
-    return (
-        <button
-            type="button"
-            data-canvas-no-zoom
-            className="pointer-events-auto absolute grid -translate-y-1/2 translate-x-1/2 place-items-center rounded-full border shadow-md transition hover:scale-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
-            style={buttonStyle}
-            title={`批量连接 ${count} 个节点`}
-            aria-label={`批量连接 ${count} 个节点`}
-            onPointerDown={onPointerDown}
-        >
-            <Link2 style={{ width: 14 * inverseScale, height: 14 * inverseScale }} strokeWidth={2} />
-            <span className="sr-only">连接 {count} 个节点</span>
-        </button>
-    );
-}

@@ -108,3 +108,17 @@ describe("CanvasConnectionCreateMenu", () => {
         expect(html).not.toContain("智能剪辑");
     });
 });
+
+test("图片下游提供画板与结果集，反向连接只列出可用输入", () => {
+    const created: ConnectionCreateNodeType[] = [];
+    const menu = (handleType: "source" | "target") => buildConnectionCreateMenuSpec({
+        connection: { nodeId: "pic", handleType }, position: { x: 0, y: 0 },
+        anchorType: CanvasNodeType.Image, imageInputs: true,
+    }, type => type === CanvasNodeType.Audio ? "不兼容" : "", type => created.push(type), () => {});
+    const out = menu("source");
+    expect(out.commands.slice(0, 4).map(c => c.id)).toEqual(["layers", "results", "image", "video"]);
+    out.commands[0].onClick();
+    out.commands[1].onClick();
+    expect(created).toEqual(["layers", "results"]);
+    expect(menu("target").commands.map(c => c.id)).toEqual(["text", "image", "video"]);
+});

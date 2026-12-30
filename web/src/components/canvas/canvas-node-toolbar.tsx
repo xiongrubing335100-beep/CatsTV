@@ -1,4 +1,8 @@
+import { hasEditableVideo, type VideoAction, type VideoEditor } from "@/mai/video/videoActions";
+import { videoFrameTools, videoMenuTools } from "./filled-video-actions";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Box, PencilLine, Aperture, Crop, Eraser, Lightbulb, ScanFace, Smile, SlidersHorizontal, Globe2, Layers, Expand, ImageMinus } from "lucide-react";
+import type { ImageAction } from "@/mai/ImageTools";
 import { App, Dropdown, Popover } from "antd";
 import type { MenuProps } from "antd";
 import {
@@ -42,6 +46,8 @@ import { resolveVideoToolbarSections, type ToolbarTool } from "./canvas-video-to
 import { CanvasGridSplitPicker } from "./canvas-grid-split-picker";
 
 type CanvasNodeToolbarProps = {
+    onVideoTool?: (node: CanvasNodeData, operation: VideoEditor) => void;
+    onImageBranch?: (node: CanvasNodeData, operation: ImageAction) => void;
     removeHistory?: (id: string, item: string) => void;
     onEditImage?: import("@/services/canvas-image-edit").RunImageEdit;
     onSaveImage?: (node: CanvasNodeData, url: string, name: string, sources?:string[]) => Promise<void>;
@@ -98,6 +104,8 @@ type CanvasNodeToolbarProps = {
 const hiddenImageMenuTools = new Set(["resize", "view", "info", "generationInfo", "saveAsset", "copyPrompt", "delete"]);
 
 export function CanvasNodeToolbar({
+    onVideoTool,
+    onImageBranch,
     node,
     onEditImage,
     removeHistory,
@@ -251,6 +259,7 @@ export function CanvasNodeToolbar({
     const isImage = node.type === CanvasNodeType.Image;
     const isVideo = node.type === CanvasNodeType.Video;
     const isAudio = node.type === CanvasNodeType.Audio;
+    const videoActions = hasEditableVideo(node) && !!onVideoTool;
     const hasImage = isImage && sequenceSource(node);
     const canDraftToFinal =
         isVideo && Boolean(sequenceSource(node)) && node.metadata?.draft === "true" && Boolean(node.metadata?.taskProviderRequestId?.trim());
@@ -411,13 +420,48 @@ export function CanvasNodeToolbar({
         if (hasImage && (hiddenImageMenuTools.has(tool.id) || (tool.id === "node-lock" && !node.metadata?.locked))) continue;
         if (![...more.values()].some((t) => t.label === tool.label)) more.set(tool.id, tool);
     }
-    if (hasImage) add("superResolve", "高清放大", <Sparkles />, () => onSuperResolve(node));
+    if (hasImage && onImageBranch) {
+        more.clear();
+        const imageAction = (name: ImageAction, icon: ReactNode) => add(name, name, icon, () => onImageBranch(node, name));
+        imageAction("深度提取", <Aperture />);
+        imageAction("画幅裁切", <Crop />);
+        imageAction("橡皮擦", <Eraser />);
+        imageAction("标注工具", <Brush />);
+        imageAction("重打光", <Lightbulb />);
+        imageAction("人像质感调节", <ScanFace />);
+        imageAction("人像精修", <Sparkles />);
+        imageAction("情绪调节", <Smile />);
+        imageAction("调色编辑", <SlidersHorizontal />);
+        imageAction("LUT 调色", <Film />);
+        imageAction("360 全景", <Globe2 />);
+        imageAction("自由裁切", <Scissors />);
+        imageAction("图层分解", <Layers />);
+        imageAction("智能扩图", <Expand />);
+        imageAction("智能抠图", <ImageMinus />);
+        imageAction("去除背景", <ImageMinus />);
+    }
     if (!isImage && onOpenInTools) add("open-in-tools", "在工具中打开", <Toolbox />, onOpenInTools);
     const button = (label: string, icon: ReactNode, run: () => void, disabled = false, pressed?: boolean) => (
         <button type="button" className="aceternity-dock-command" aria-label={label} data-tooltip={label} disabled={disabled} aria-pressed={pressed} onClick={run}>
             {icon}
         </button>
     );
+    const runVideo = (action: VideoAction) => {
+        if (!videoActions) return;
+        onKeep(node.id);
+        switch (action) {
+            case "视频续写": return onVideoEditOperation?.(node, "extend");
+            case "视频局部修改": return onVideoEditOperation?.(node, "inpaint");
+            case "字幕": return onSubtitles(node);
+            case "视频去字幕": return onSubtitleErase(node, "subtitle");
+            case "视频去水印": return onSubtitleErase(node, "watermark");
+            case "隐私打码": return onSubtitleErase(node, "privacy");
+            case "剪辑": return onTimeline(node);
+            default: return onVideoTool(node, action);
+        }
+    };
+    const framePresets = presets.videoCompact
+        ? presets.videoProcessingTools.filter((tool) => tool.id.startsWith("keyframe-")) : presets.inlineKeyframeTools;
     const divider = <span className="node-tool-divider" />;
     const colors = ["", "#38322b", "#3c292d", "#303a2e", "#283744", "#352f46"];
     const fullscreen = () => {
@@ -492,6 +536,16 @@ export function CanvasNodeToolbar({
                         </button>
                     </Popover>
                 )}
+                {videoActions && <>
+                    <NodeDockMenuButton menuId="frames" label="提取视频帧" icon={<Film />}
+                        compactImageMenu tools={videoFrameTools(runVideo, framePresets)}
+                        openMenuId={openMenuId} onOpenChange={handleMenuOpenChange} />
+                    {button("高清放大", <strong className="text-xs">HD</strong>, () => runVideo("高清放大"))}
+                    <NodeDockMenuButton menuId="actions" label="更多操作" icon={<Ellipsis />}
+                        compactImageMenu grouped tools={videoMenuTools(runVideo)}
+                        openMenuId={openMenuId} onOpenChange={handleMenuOpenChange} />
+                    {divider}
+                </>}
                 {actions.updateMetadata && (
                     <Popover
                         trigger="click"
@@ -526,9 +580,15 @@ export function CanvasNodeToolbar({
                         </button>
                     </Popover>
                 )}
-                {!empty && !sequence && more.size > 0 && (isText || ((isImage || isAudio || isVideo) && sequenceSource(node))) && (
+                {hasImage && !empty && <>
+                    {button("角度调整", <Box />, () => onImageBranch?.(node, "角度调整"))}
+                    {button("框选裁剪区域", <Scissors />, () => onImageBranch?.(node, "框选裁剪区域"))}
+                    {button("智能改图", <PencilLine />, () => onImageBranch?.(node, "智能改图"))}
+                </>}
+                {!videoActions && !empty && !sequence && more.size > 0 && (isText || ((isImage || isAudio || isVideo) && sequenceSource(node))) && (
                     <NodeDockMenuButton
                         menuId="actions"
+                        compactImageMenu={!!hasImage}
                         label="更多操作"
                         icon={<Ellipsis />}
                         tools={[...more.values()]}
@@ -536,6 +596,7 @@ export function CanvasNodeToolbar({
                         onOpenChange={handleMenuOpenChange}
                     />
                 )}
+                {hasImage && !empty && button("高清放大", <strong className="text-xs">HD</strong>, () => onImageBranch?.(node, "高清放大"))}
                 {empty ? (
                     <>
                         {divider}
@@ -626,16 +687,13 @@ export function CanvasNodeToolbar({
                                             {button("圈画", <Brush />, () => onAnnotate(node))}
                                         </>
                                     )}
-                                    {isVideo && (
+                                    {videoActions && button("替换视频", <Upload />, () => onUpload(node))}
+                                    {isVideo && !videoActions && (
                                         <NodeDockMenuButton
                                             menuId="frames"
                                             label="截取当前帧"
                                             icon={<Camera />}
-                                            tools={
-                                                presets.videoCompact
-                                                    ? presets.videoProcessingTools.filter((t) => t.id.startsWith("keyframe-"))
-                                                    : presets.inlineKeyframeTools
-                                            }
+                                            tools={framePresets}
                                             openMenuId={openMenuId}
                                             onOpenChange={handleMenuOpenChange}
                                         />
@@ -665,6 +723,8 @@ function compareToolbarTools(left: ToolbarTool, right: ToolbarTool) {
 
 function NodeDockMenuButton({
     menuId,
+    compactImageMenu,
+    grouped,
     label,
     icon,
     tools,
@@ -672,6 +732,8 @@ function NodeDockMenuButton({
     onOpenChange,
 }: {
     menuId: string;
+    compactImageMenu?: boolean;
+    grouped?: boolean;
     label: string;
     icon: ReactNode;
     tools: ToolbarTool[];
@@ -681,7 +743,12 @@ function NodeDockMenuButton({
     const open = openMenuId === menuId;
     const items: MenuProps["items"] = [];
     let dangerDividerAdded = false;
+    let previousSection: string | undefined;
     for (const tool of tools) {
+        if (grouped && previousSection !== undefined && previousSection !== tool.section) {
+            items.push({ type: "divider", key: menuId + "-" + tool.id });
+        }
+        previousSection = tool.section;
         if (tool.danger && !dangerDividerAdded && items.length > 0) {
             items.push({ type: "divider", key: `${menuId}-danger-divider` });
             dangerDividerAdded = true;
@@ -711,6 +778,7 @@ function NodeDockMenuButton({
                     data-canvas-no-zoom
                     data-canvas-wheel-scroll
                     className="canvas-node-toolbar-menu"
+                    data-image-actions={compactImageMenu || undefined}
                     onPointerDown={(e) => e.stopPropagation()}
                     onMouseDown={(e) => e.stopPropagation()}
                     onWheel={(e) => e.stopPropagation()}

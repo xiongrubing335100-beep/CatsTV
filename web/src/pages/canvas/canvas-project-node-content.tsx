@@ -162,6 +162,16 @@ export function CanvasProjectNodeContent({ node: contentNode, projectId, readOnl
                 onRetryBatchItem={(batchId, itemId) => retryFailedBatchItems(contentNode.id, batchId, itemId)}
                 onStopBatch={(batchId) => stopRemainingBatchItems(contentNode.id, batchId)}
                 onAddRow={() => addScriptRow(contentNode.id)}
+                onReplaceRows={rows => generation.replaceScriptRows(contentNode.id, rows)}
+                onSendVideo={id => createScriptVideoNodes(contentNode.id, false, [id])}
+                onUploadImage={(id, file) => {
+                    const operation = createCanvasMediaOperation(lifetime, projectId, () => canvasIdRef.current, () => mountedRef.current);
+                    void createFileNode(file, { x: contentNode.position.x - 180, y: contentNode.position.y }, undefined, "nearest").then(nodeId => {
+                        if (!operation.isCurrent() || !nodeId) return;
+                        const row = nodesRef.current.find(n => n.id === contentNode.id)?.metadata?.storyboard?.rows.find(r => r.id === id);
+                        if (row) updateScriptRow(contentNode.id, id, { assetBindings: [...row.assetBindings, {nodeId, role: "style", priority: row.assetBindings.length + 1}] });
+                    }).catch(error => { if (operation.isCurrent()) void message.error(error instanceof Error ? error.message : "参考图上传失败"); });
+                }}
                 onRemoveRow={(rowId) => removeScriptRow(contentNode.id, rowId)}
                 onUpdateRow={(rowId, patch) => updateScriptRow(contentNode.id, rowId, patch)}
                 onPromptChange={(composerContent) => handleConfigNodeChange(contentNode.id, { composerContent })}

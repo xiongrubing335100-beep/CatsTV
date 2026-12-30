@@ -166,7 +166,7 @@ export function normalizeCanvasMediaNodeSemantics(node: CanvasNodeData): CanvasN
     const image = cleaned.metadata;
     if (cleaned.type === CanvasNodeType.Image && (image?.storageKey || image?.content)
         && image.naturalWidth && image.naturalWidth > 0 && image.naturalHeight && image.naturalHeight > 0
-        && cleaned.width > 0 && cleaned.height > 0 && !image.workflowSlot) {
+        && cleaned.width > 0 && cleaned.height > 0 && !image.workflowSlot && !image.inpaint) {
         const ratio = image.naturalWidth / image.naturalHeight;
         if (Math.abs(cleaned.width - cleaned.height * ratio) > Math.max(2, ratio)) {
             const width = Math.min(cleaned.width, cleaned.height * ratio);

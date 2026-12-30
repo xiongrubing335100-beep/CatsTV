@@ -8,6 +8,8 @@ import type { CanvasNodeData } from "@/types/canvas";
 // 无 Provider 时静默降级为「没有上游」，节点自行显示空状态而不是崩。
 export type CanvasNodeGraphContextValue = {
     downloadMedia?: (node:CanvasNodeData)=>void;
+    analysisTools?: Omit<import("@/mai/video/VideoDock").VideoToolProps,"node"|"action"|"previousAnalysis">;
+    applyInpaint?: import("@/mai/utils/inpaint").ApplyInpaint;
     runImageEdit?: import("@/services/canvas-image-edit").RunImageEdit;
     getUpstreamNodes?: (nodeId: string) => CanvasNodeData[];
     exportSequence?: (node: CanvasNodeData, timeline: import("@/types/timeline").TimelineProject, download?: boolean) => void;

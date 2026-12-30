@@ -170,3 +170,4 @@ export function createSceneObject(asset: SceneAsset, position: Vector3Value): Sc
 export function getObjectGravityEnabled(object: Pick<SceneObject, "gravityEnabled">) {
   return object.gravityEnabled ?? true;
 }
+

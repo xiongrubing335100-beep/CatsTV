@@ -53,3 +53,4 @@ export const whiteSiteDesigns: ArchitecturePrototype[] = [
     b.slab(5.5, -4.5, 8.5, -1.5, SLAB); b.wall("x", -1.5, 5.5, 8.5, SLAB, CLEAR, WT, [win(7, 1.5, 1.2, .9)]); b.wall("x", -4.5, 5.5, 8.5, SLAB, CLEAR, WT, [door(7)]); b.wall("z", 5.5, -4.5, -1.5, SLAB, CLEAR, WT, [win(-3, 1.2, 1.2, .9)]); b.wall("z", 8.5, -4.5, -1.5, SLAB, CLEAR, WT); b.slab(5.4, -4.6, 8.6, -1.4, 3.0, SLAB, undefined, "roof");
   }, ["大门", "围墙", "门卫", "门楼"]),
 ];
+

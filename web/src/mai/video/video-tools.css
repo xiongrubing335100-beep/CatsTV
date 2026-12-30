@@ -1,0 +1,13 @@
+body:has(> [data-mai-video-tool]) .canvas-workbench-create {
+    visibility: hidden;
+    pointer-events: none;
+}
+[data-mai-video-tool] .mai-node-sheet {
+    color: #fff;
+}
+[data-mai-video-tool] .mai-node-sheet input[type="number"] {
+    appearance: textfield;
+}
+[data-mai-video-tool] .mai-node-sheet input::-webkit-inner-spin-button {
+    appearance: none;
+}

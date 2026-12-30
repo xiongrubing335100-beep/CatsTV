@@ -22,6 +22,8 @@ export type EditRoute = {
     effort?: string;
 };
 export type ImageEdit = {
+    // Ephemeral pixels from the image editor. Never copied into node metadata or session storage.
+    workspace?: { source?: Blob; references: Blob[] };
     route?: EditRoute;
     action: "cutout" | "animate" | "edit" | "layers" | "expand" | "resize" | "redraw" | "mask";
     engine: string;

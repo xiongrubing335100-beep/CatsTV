@@ -125,13 +125,13 @@ export function NodeExternalHeader({ node, scale, dimensionLabel, active, editab
             ref={headerRef}
             className="canvas-node-external-header absolute bottom-full left-0 z-[var(--node-z-overlay)] flex min-h-6 items-center gap-1"
             data-canvas-live-scale
-            data-compact-title={isImage ? "true" : undefined}
+            data-compact-title={isImage || node.metadata?.shotCard ? "true" : undefined}
             data-active={active || editing ? "true" : undefined}
             data-expanded={!isImage && (active || editing) ? "true" : undefined}
             data-editing={editing ? "true" : undefined}
             style={{
                 "--canvas-node-width": `${node.width}px`,
-                "--canvas-node-header-width": `min(240px, max(112px, calc(var(--canvas-node-width) * var(--canvas-live-scale, ${scale}))))`,
+                "--canvas-node-header-width": node.metadata?.shotCard && !editing ? `min(240px, calc(var(--canvas-node-width) * var(--canvas-live-scale, ${scale})))` : `min(240px, max(112px, calc(var(--canvas-node-width) * var(--canvas-live-scale, ${scale}))))`,
                 borderRadius: "var(--r-sm)",
                 color: editing ? theme.node.text : theme.node.label,
                 transform: editing && isImage

@@ -202,7 +202,7 @@ export const CanvasNode = React.memo(function CanvasNode({
         nodeConnectHandles: settings.nodeConnectHandles, showNodeDelete: settings.showNodeDelete,
         nodeAnimation: settings.nodeAnimation, dragLift: settings.dragLift,
     })));
-    const isTextStarter = !readOnly && canShowCanvasTextStarter(data);
+    const isTextStarter = !data.metadata?.analysisPanel && !readOnly && canShowCanvasTextStarter(data);
     const isMediaStarter = !readOnly && !imageToolActive && Boolean(onOpenNodeStarter) && canShowCanvasMediaStarter(data);
     const taskFeedback = canvasNodeTaskFeedback(data);
     const showStarter = !taskFeedback && (isTextStarter || isMediaStarter);
@@ -400,7 +400,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                 } as React.CSSProperties}
                 onMouseDown={(event) => onMouseDown(event, data.id)}
                 onDoubleClick={(event) => {
-                    if (imageToolActive || event.altKey || event.shiftKey || event.metaKey || event.ctrlKey) return;
+                    if (data.metadata?.analysisPanel || imageToolActive || event.altKey || event.shiftKey || event.metaKey || event.ctrlKey) return;
                     if ((event.target as Element).closest("button, a, input, textarea, select, [contenteditable='true'], [data-canvas-node-inline-editor]")) return;
                     if (isTextStarter || isMediaStarter) {
                         event.stopPropagation();
@@ -531,7 +531,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                     ) : null}
                 </div>
 
-                {data.type === CanvasNodeType.Text && data.metadata?.workflowKind !== "character" && !readOnly ? (
+                {data.type === CanvasNodeType.Text && !data.metadata?.analysisPanel && data.metadata?.workflowKind !== "character" && !readOnly ? (
                     <div
                         className={`canvas-node-inline-edit absolute bottom-full right-[18px] z-[var(--node-z-overlay)] motion-safe:transition-opacity motion-safe:duration-200 ${isSelected ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"}`}
                         aria-hidden={!isSelected}
@@ -572,7 +572,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                         {data.metadata.versionLabel}
                     </button>
                 ) : null}
-                {((data.type===CanvasNodeType.Text && !isEditingContent && data.metadata?.content && (data.metadata?.prompt || data.metadata?.externalCreation?.runId || data.metadata?.generatedFromNodeId)) || hasImageContent || hasAudioContent || hasVideoContent || (data.metadata?.storageKey && (data.type === CanvasNodeType.Image || data.type === CanvasNodeType.Video))) && !inlinePrompt && !imageToolActive && !isBatchRoot && data.metadata?.status !== "loading" && <CanvasResultPrompt node={data} readOnly={readOnly} />}
+                {((data.type===CanvasNodeType.Text && !isEditingContent && data.metadata?.content && (data.metadata?.prompt || data.metadata?.externalCreation?.runId || data.metadata?.generatedFromNodeId)) || hasImageContent || hasAudioContent || hasVideoContent || (data.metadata?.storageKey && (data.type === CanvasNodeType.Image || data.type === CanvasNodeType.Video))) && !inlinePrompt && !imageToolActive && !isBatchRoot && !data.metadata?.inpaint && data.metadata?.status !== "loading" && <CanvasResultPrompt node={data} readOnly={readOnly} />}
                 {(hasImageHistory || isBatchRoot) && (
                     <CanvasVariants editing={Boolean(inlinePrompt) || isSelected || hovered} node={data} items={resolvedImageHistory}
                         onSelect={!readOnly && data.metadata?.status !== "loading" && stepImageHistory

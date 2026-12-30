@@ -6,6 +6,7 @@ import { nanoid } from "nanoid";
 import { localCreationStatusOptions } from "@/hooks/use-local-creation-status";
 import { localCreationChannelId } from "@/lib/creation-channels";
 import { useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
+import { videoEditDraftGeometry } from "@/mai/video/placeVideoDraft";
 import { derivedResultPosition } from "@/lib/canvas/canvas-generation-layout";
 import { buildGenerationConfig } from "@/lib/canvas/canvas-project-generation";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
@@ -202,6 +203,7 @@ export function useCanvasGenerationOrchestration({
         updateScriptRow,
         updateScriptRows,
     } = useCanvasStoryboard({
+        nativeGeneration,
         pageUi,
         projectId,
         addedSkills,
@@ -457,11 +459,11 @@ export function useCanvasGenerationOrchestration({
             const prompt = useFrame
                 ? `以 @图片1 为首帧，${options?.prompt || "自然延续当前动作与运镜，保持主体与光照一致"}`
                 : options?.prompt ? `基于 @视频1 延续当前片段，${options.prompt}` : defaultPrompt;
-            const childNode: CanvasNodeData = {
+            const draft: CanvasNodeData = {
                 id: nanoid(),
                 type: CanvasNodeType.Video,
                 title: `${node.title || "视频"} · ${label}`.slice(0, 36),
-                position: derivedResultPosition(nodesRef.current, node, node),
+                position: node.position,
                 width: node.width,
                 height: node.height,
                 metadata: {
@@ -480,6 +482,7 @@ export function useCanvasGenerationOrchestration({
                     generatedFromNodeId: node.id,
                 },
             };
+            const childNode = { ...draft, ...videoEditDraftGeometry(nodesRef.current, node, draft) };
             const nextNodes = [...nodesRef.current, childNode];
             const nextConnections = [...connectionsRef.current, { id: nanoid(), fromNodeId: node.id, toNodeId: childNode.id }];
             nodesRef.current = nextNodes;

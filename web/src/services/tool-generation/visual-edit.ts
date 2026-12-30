@@ -43,13 +43,28 @@ async function selectedPixels({signal, canvasId, id, maskDataUrl, resume}: Run) 
 const tools = { animate:"motion-gif", edit:"motion-edit", mask:"mask-edit", expand:"outpaint", layers:"layers", redraw:"instruction-edit" };
 
 export async function runVisualEdit(run: Run): Promise<EditOutput[]> {
-    const { source, edit, progress, signal, canvasId, id = createClientId(), resume } = run;
+    const { edit, progress, signal, canvasId, id = createClientId(), resume } = run;
+    let source = edit.workspace?.source ?? run.source;
     const { action, route, engine } = edit;
     if (!route || action === "resize" || action === "cutout") throw Error("请重新选择处理方式。");
     const toolId = tools[action];
     const options = { projectId: canvasId, toolId, signal, report:progress };
     const selection = action === "mask" ? await selectedPixels(run) : undefined;
     const protectedEdit = action === "expand" || action === "mask";
+    if (protectedEdit && canvasId && action === "mask") {
+        // Recompose a recovered mask against the very same flattened artboard.
+        if (!resume && edit.workspace?.source) {
+            const saved = await uploadResourceFile(source, "image", {fileName:"artboard.png", idempotencyKey:id+"-artboard"}, undefined, signal);
+            imageEditMask(canvasId, id, saved.id, "compositeId");
+        } else if (resume) {
+            const original = imageEditMask(canvasId, id, undefined, "compositeId");
+            if (original) {
+                const blob = await getResourceBlob(resourceStorageKey(original), {signal});
+                if (!blob) throw Error("未能取回改图底稿，已保留原始结果。");
+                source = blob;
+            }
+        }
+    }
     const video = action === "animate" && route.motionKind !== "image";
     const mode = video ? "video" : "image";
     const recover = async () => {
@@ -69,7 +84,9 @@ export async function runVisualEdit(run: Run): Promise<EditOutput[]> {
         const reference = { file, name: file.type === "image/jpeg" ? "source.jpg" : file.type === "image/webp" ? "source.webp" : "source.png",
             width: guide?.width || edit.width || undefined, height: guide?.height || edit.height || undefined };
         const request: AtelierGenerationRequest = {
-            mode, toolId, model:engine, clientOperationId:id, images:[reference],
+            mode, toolId, model:engine, clientOperationId:id, images:[reference, ...(edit.workspace?.references ?? []).map((file,i)=>({
+                file, name:"reference-"+(i+1)+(file.type === "image/jpeg" ? ".jpg" : file.type === "image/webp" ? ".webp" : ".png"),
+            }))],
             prompt: guide?.prompt ?? (action === "redraw" ? edit.prompt : editPrompt(edit)),
             mask: guide?.mask ? {...reference, file:guide.mask, name:"mask.png"} : undefined,
             options: {

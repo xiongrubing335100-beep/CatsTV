@@ -72,3 +72,4 @@ export function inspectFrame(doc:SceneDocument, lens:PerspectiveCamera, root:(id
   return {contacts,distances,cameraInside:inside(eye.x,eye.y,eye.z),cameraPosition:eye.toArray(),objects};
 }
 export type FrameReport = ReturnType<typeof inspectFrame>;
+

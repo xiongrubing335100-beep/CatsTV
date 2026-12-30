@@ -253,6 +253,7 @@ export function useCanvasProjectMediaAndSelection({
         setSelectedNodeIds(new Set([plan.processor.id]));
         setDialogNodeId(null);
         setToolbarNodeId(null);
+        return plan.processor;
     }, [connectionsRef, message, nodesRef, recoverAIUpscale, selectedNodeIdsRef, setConnections, setDialogNodeId, setNodes, setSelectedNodeIds, setToolbarNodeId]);
 
     useEffect(() => {
@@ -411,10 +412,11 @@ export function useCanvasProjectMediaAndSelection({
     const singleSelectedNodeId = selectedNodeIds.size === 1 ? selectedNodeIds.values().next().value ?? null : null;
     // Nodes that need live controls stay as DOM cards above the overview canvas.
     const lodPinnedNodeIds = useMemo(() => new Set([
+        ...nodes.filter(n => n.metadata?.analysisPanel || n.metadata?.storyboard?.fromAnalysisId || n.metadata?.inpaint).map(n => n.id),
         lodHoverNodeId, hoveredNodeId, singleSelectedNodeId, activeMediaNodeId, dialogNodeId,
         cropNodeId, videoCropNodeId, annotationNodeId, maskEditNodeId,
         connectionTargetNodeId, connectingParams?.nodeId,
-    ].filter((nodeId): nodeId is string => Boolean(nodeId))), [activeMediaNodeId, annotationNodeId, connectingParams?.nodeId, connectionTargetNodeId, cropNodeId, dialogNodeId, hoveredNodeId, lodHoverNodeId, maskEditNodeId, singleSelectedNodeId, videoCropNodeId]);
+    ].filter((nodeId): nodeId is string => Boolean(nodeId))), [nodes, activeMediaNodeId, annotationNodeId, connectingParams?.nodeId, connectionTargetNodeId, cropNodeId, dialogNodeId, hoveredNodeId, lodHoverNodeId, maskEditNodeId, singleSelectedNodeId, videoCropNodeId]);
 
     const renderModel = useCanvasRenderModel({
         nodes,
@@ -511,6 +513,7 @@ export function useCanvasProjectMediaAndSelection({
         updateNodeFromContent,
         updateMediaNodeFromContent,
         addPanoramaCaptureNode: mediaTools.addPanoramaCaptureNode,
+        captureVideoFrame: readOnly ? undefined : mediaTools.extractVideoFrameAt,
         startUpscaleBatch,
         recoverAIUpscale,
         stepImageHistory: readOnly ? undefined : nodeEditor.stepNodeHistoryImage,

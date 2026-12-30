@@ -1,3 +1,4 @@
+import { batchPairs } from "@/mai/components/Canvas/batchPairs";
 import { describe, expect, it } from "bun:test";
 
 import { buildBatchConnectionCreateRequest, hasBatchConnectionCandidate, planBatchConnections } from "@/lib/canvas/canvas-batch-connection";
@@ -292,5 +293,25 @@ describe("connection drop target snap-zone eligibility", () => {
                 config: baseConfig,
             }),
         ).toEqual({ nodeId: null, handleId: undefined, anchorRatio: undefined, isNearNode: false });
+    });
+});
+
+describe("Atelier canvas batch dials", () => {
+    it("accepts a drop on the body and never rewires selected sources", () => {
+        const common = { nodes, sourceNodeIds:["text-a","text-b"], scale:1 };
+        expect(findBatchConnectionDropTarget({...common, world:{x:801,y:220}}).nodeId).toBe("script");
+        expect(findBatchConnectionDropTarget({...common, world:{x:0,y:90}}).nodeId).toBeNull();
+    });
+    it("pairs in visual order without mutating selection, position or existing edges", () => {
+        const sources = [nodes[1], nodes[0]];
+        const graph = {nodes,connections: [] as CanvasConnection[],config:baseConfig};
+        const before = JSON.stringify(graph);
+        const {edges} = batchPairs(sources,[nodes[2],nodes[3]],graph);
+        expect(edges.map(x=>[x.fromNodeId,x.toNodeId])).toEqual([["text-a","image-a"],["text-b","image-b"]]);
+        expect(JSON.stringify(graph)).toBe(before);
+        expect(sources[0]).toBe(nodes[1]);
+        expect(batchPairs(sources,[nodes[2],nodes[3]],{...graph,connections:edges}).edges).toEqual([]);
+        expect(batchPairs(sources,[nodes[2]],graph).edges).toEqual([]);
+        expect(batchPairs([nodes[0]],[nodes[2],nodes[3]],graph).edges.length).toBe(2);
     });
 });

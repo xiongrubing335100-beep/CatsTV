@@ -34,3 +34,4 @@ export function pruneStage(doc:SceneDocument,previous:SceneDocument){
 export function stageEnd(s?:Stage){
   return s?Math.max(0,...s.acts.map(a=>a.end),...s.parts.map(a=>a.end)):0;
 }
+

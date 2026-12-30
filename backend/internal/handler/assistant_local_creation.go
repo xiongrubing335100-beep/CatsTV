@@ -65,6 +65,7 @@ func registerAssistantLocalCreation(r gin.IRouter, svc agentProxyService, guard 
 	registerToolCreation(r, local, jobs, browser, allowUI, owned)
 	registerToolPacks(r, allowUI)
 	registerLocalImageTools(r, allowUI)
+	registerLocalVideoTools(r, svc.DataDir(), local.ResourceService(), allow)
 	registerLocalTranscriptionTools(r, allowUI)
 	waitRoot := filepath.Join(svc.DataDir(), "local-creation")
 	registerLocalWait(r, allowUI, waitRoot)

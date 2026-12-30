@@ -141,6 +141,11 @@ export type StoryboardCharacterReference = {
 };
 
 export type StoryboardRow = {
+    boardSettings?: { imageModel?: string; videoModel?: string; ratio?: string; resolution?: string; imageResolution?: string; imageCount?: number };
+    sourceClipId?: string;
+    descriptionEn?: string;
+    sourceStartSec?: number;
+    sourceEndSec?: number;
     id: string;
     shotNumber: number;
     durationSeconds: number;
@@ -173,6 +178,7 @@ export type StoryboardRow = {
 };
 
 export type StoryboardData = {
+    fromAnalysisId?: string;
     rows: StoryboardRow[];
     visibleColumns: StoryboardColumn[];
     referenceNodeIds: string[];
@@ -273,7 +279,12 @@ export type CanvasNativeCreationRun = CanvasCreationSettings & {
     detail?: string;
 };
 
+export type BoardLayer = { id:string; x:number; y:number; scale:number; opacity:number; hidden:boolean; locked:boolean };
 export type CanvasNodeMetadata = {
+    inpaint?: import("@/mai/utils/inpaint").InpaintState;
+    imageWorkspace?: "layers" | "results";
+    boardLayers?: BoardLayer[];
+    resultSelection?: string;
     sequenceTimeline?: import("./timeline").TimelineProject;
     canvasFavorite?: boolean;
     pinColor?: string;
@@ -521,6 +532,10 @@ export type CanvasNodeMetadata = {
     videoReferenceOrder?: string[];
     videoFrameSourceNodeId?: string;
     videoFrameTimeMs?: number;
+    shotCard?: boolean;
+    analysisPanel?: {source:string; identity:string; action:"视频拆解"|"逐帧拉片"};
+    shotOrigin?: { key:string; no:number };
+    shotAnalysis?: {source:string; identity:string; result:import("@/mai/utils/shotBreakdown").ShotBreakdownResult};
     /** Traceability for media operations created from an existing video node. */
     videoSegmentSourceNodeId?: string;
     videoSegmentStartMs?: number;

@@ -85,3 +85,4 @@ function alchemyWorkshop(): ModelPart[] {
   p.push(part("三足炉完整圆腹及上收炉颈","lathe",bronze,[0,1.6,0],[1,1,1],[0,0,0],{profile:[{x:0,y:0},{x:1.1,y:0},{x:1.55,y:.6},{x:1.35,y:1.7},{x:.7,y:2.1},{x:.7,y:2.35},{x:0,y:2.35}]}),cylinder("炉颈上实际接向烟井的排烟立管",0,4.7,0,.7,1.6,bronze),...turn(roomWing(12,3,1),0,[0,0,10]));
   return p;
 }
+

@@ -1,0 +1,119 @@
+.jm-interpolation-host {
+    position: relative;
+    width: 284px;
+    transform-origin: 50% 0%;
+    z-index: 60;
+    pointer-events: auto;
+    color: #fafafa;
+    font-size: 13px;
+    font-weight: 500;
+}
+.jm-interpolation-toolbar {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    width: 284px;
+    height: 40px;
+    padding: 3px;
+    border: 1px solid #ffffff0a;
+    border-radius: 12px;
+    background: #202022;
+    box-shadow: none;
+}
+.jm-interpolation-label {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    flex: 0 0 62px;
+    height: 32px;
+    border-right: 1px solid #ffffff0a;
+}
+.jm-interpolation-options {
+    display: flex;
+    gap: 4px;
+    padding: 0 2px;
+    border-right: 1px solid #ffffff0a;
+}
+.jm-interpolation-toolbar button {
+    flex: 0 0 58px;
+    width: 58px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    cursor: pointer;
+}
+.jm-interpolation-toolbar button[aria-pressed="true"],
+.jm-interpolation-toolbar button:hover {
+    background: #ffffff14;
+}
+.jm-interpolation-toolbar button:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+.jm-interpolation-toolbar .jm-interpolation-confirm {
+    display: grid;
+    place-items: center;
+    background: #fafafa;
+    color: #1a1a1a;
+}
+.jm-interpolation-close {
+    position: absolute;
+    left: calc(100% + 6px);
+    top: 8px;
+    width: 24px;
+    height: 24px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 50%;
+    background: #202022;
+    color: #ccc;
+    cursor: pointer;
+}
+.jm-interpolation-status {
+    width: 360px;
+    margin: 8px 0 0 -38px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    background: #202022f5;
+    text-align: center;
+    font-size: 11px;
+    font-weight: 400;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+.jm-interpolation-status[role="alert"] {
+    color: #ffaaaa;
+}
+.jm-interpolation-light {
+    color: #222;
+}
+.jm-interpolation-light .jm-interpolation-toolbar,
+.jm-interpolation-light .jm-interpolation-close,
+.jm-interpolation-light .jm-interpolation-status {
+    background: #fafafa;
+    color: #222;
+    border-color: #0000000a;
+}
+.jm-interpolation-light .jm-interpolation-toolbar button[aria-pressed="true"],
+.jm-interpolation-light .jm-interpolation-toolbar button:hover {
+    background: #00000014;
+}
+.jm-interpolation-light .jm-interpolation-label,
+.jm-interpolation-light .jm-interpolation-options {
+    border-color: #0000000a;
+}
+.jm-interpolation-light .jm-interpolation-toolbar .jm-interpolation-confirm {
+    background: #222;
+    color: #fafafa;
+}
+.jm-interpolation-light .jm-interpolation-status[role="alert"] {
+    color: #b42318;
+}

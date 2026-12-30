@@ -121,6 +121,7 @@ export function getNodeMaxInputCount(type: CanvasNodeTypeId) {
 /** 该节点是否显示左侧输入连接点并允许接收上游连线 */
 export function canNodeAcceptInputConnection(node: CanvasNodeData | null | undefined): boolean {
     if (!node || node.metadata?.reusableWorkflow || node.metadata?.workflowSlot) return false;
+    if (node.metadata?.imageWorkspace || node.metadata?.inpaint) return true;
     const show = definitions.get(node.type)?.showInputConnection;
     if (typeof show === "function") return show(node);
     return show !== false;

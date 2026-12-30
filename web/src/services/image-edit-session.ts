@@ -7,7 +7,7 @@ import { ApiError } from "./api/request";
 
 // Only store a tab-local pointer. The job and media stay with the local backend.
 // Reloading may read an existing job, never submit its prompt again.
-type Pointer = Pick<ImageEdit, "limit" | "action" | "engine" | "route" | "width" | "height" | "left" | "top"> & { id: string; nodeId: string; source: string; maskId?: string };
+type Pointer = Pick<ImageEdit, "limit" | "action" | "engine" | "route" | "width" | "height" | "left" | "top"> & { id: string; nodeId: string; source: string; maskId?: string; compositeId?: string };
 const keyFor = (canvasId: string) => scopedStorageKey("image-edit:" + canvasId);
 const active = new Set<string>();
 function read(canvasId: string): Pointer[] {
@@ -18,14 +18,14 @@ function read(canvasId: string): Pointer[] {
         return [];
     }
 }
-export function imageEditMask(canvasId: string, id: string, maskId?: string) {
+export function imageEditMask(canvasId: string, id: string, maskId?: string, key: "maskId" | "compositeId" = "maskId") {
     const pending = read(canvasId);
     const pointer = pending.find(item => item.id === id);
     if (pointer && maskId) {
-        pointer.maskId = maskId;
+        pointer[key] = maskId;
         sessionStorage.setItem(keyFor(canvasId), JSON.stringify(pending));
     }
-    return pointer?.maskId;
+    return pointer?.[key];
 }
 
 function forget(canvasId: string, id: string) {

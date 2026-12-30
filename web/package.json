@@ -69,6 +69,7 @@
         "marked": "17.0.6",
         "motion": "^12.42.2",
         "nanoid": "^6.0.0",
+        "onnxruntime-web": "1.21.0",
         "react": "19.2.7",
         "react-aria-components": "^1.21.1",
         "react-dom": "19.2.7",

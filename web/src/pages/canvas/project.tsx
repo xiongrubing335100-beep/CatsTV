@@ -586,6 +586,14 @@ function InfiniteCanvasPage({ chat }: { chat: boolean }) {
     const sequenceCommands = useMemo(() => new Map(), [projectId]);
     const nodeGraphContext = useMemo<CanvasNodeGraphContextValue>(() => ({
         downloadMedia: nodeEditor.downloadNodeImage,
+        analysisTools: readOnly ? undefined : {
+            projectId, containerRef,viewportRef,changeViewport:viewportController.handleViewportChange,
+            close:()=>{},askAboutResult:askSelectedNodes, nativeDepth:mediaTools.depthCaptureNode,
+            upscale:async()=>{throw Error("请从视频节点打开高清放大")},
+            save:async(source,outputs,signal)=>{await mediaTools.saveVideoResults(source,outputs,signal)},
+            createImageDraft:async(source,prompt)=>{await mediaTools.saveVideoResults(source,[{kind:"draft",name:"分镜生图",file:new File([prompt],"prompt.txt")}],new AbortController().signal)}
+        },
+        applyInpaint: readOnly ? undefined : mediaTools.applyInpaint,
         runImageEdit: readOnly ? undefined : mediaTools.runImageEdit,
         getUpstreamNodes: (id) => getContextResourceNodes(id, nodes, connections),
         getNode: (id) => nodes.find(node => node.id === id),
@@ -607,7 +615,7 @@ function InfiniteCanvasPage({ chat }: { chat: boolean }) {
                 return prev.some(matches) ? prev : [...prev, { id, fromNodeId: source, toNodeId: target }];
             });
         },
-    }), [currentProject, sequenceCommands, setNodes, connections, nodes, readOnly, setConnections, uploads.handleUploadFiles, mediaTools.mergeVideosByIds, mediaTools.runImageEdit, nodeEditor.downloadNodeImage]);
+    }), [projectId,containerRef,viewportRef,viewportController.handleViewportChange,askSelectedNodes,mediaTools.depthCaptureNode,mediaTools.saveVideoResults,currentProject, sequenceCommands, setNodes, connections, nodes, readOnly, setConnections, uploads.handleUploadFiles, mediaTools.mergeVideosByIds, mediaTools.runImageEdit, mediaTools.applyInpaint, nodeEditor.downloadNodeImage]);
     const { handleFrameToggle, toggleBatchExpanded } = nodeEditor;
     const { deleteNodes, setPrimaryVersion } = nodeOperations;
     const { nodeById, toolbarNode } = renderModel;

@@ -1,3 +1,4 @@
+import { findAvailableGenerationGroupPosition } from "@/lib/canvas/canvas-generation-layout";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type SetStateAction } from "react";
 import { App } from "antd";
 import { nanoid } from "nanoid";
@@ -133,11 +134,16 @@ export function findBatchConnectionDropTarget({
     let bestPriority = Number.POSITIVE_INFINITY;
     const current: ConnectionHandle = { nodeId: source.id, handleType: "source" };
 
+    let covered = false;
     [...nodes]
         .filter((node) => !isHiddenBatchChild(node, nodes) && !isNodeHiddenByCollapsedFrame(node, nodes) && !isFrameNode(node))
         .reverse()
         .forEach((node) => {
-            if (!canNodeAcceptInputConnection(node)) return;
+            const inside = world.x >= node.position.x && world.x <= node.position.x + node.width
+                && world.y >= node.position.y && world.y <= node.position.y + node.height;
+            if (covered) return;
+            covered = inside;
+            if (sourceNodeIds.includes(node.id) || !canNodeAcceptInputConnection(node)) return;
             const targetHandleId = node.type === CanvasNodeType.BatchTable
                 ? batchReferenceHandleAtY(node, world.y, handleRadius)
                 : connectionInputHandle(node);
@@ -147,14 +153,15 @@ export function findBatchConnectionDropTarget({
             const dx = world.x - anchor.x;
             const dy = world.y - anchor.y;
             const hitsSnapZone = dx * dx + dy * dy <= handleRadius * handleRadius;
-            if (!hitsSnapZone) return;
+            if (!hitsSnapZone && !inside) return;
             isNearNode = true;
             if (!hasBatchConnectionCandidate(sourceNodeIds, node.id, nodes)) return;
-            if (1 < bestPriority) {
+            const priority = inside ? 0 : 1;
+            if (priority < bestPriority) {
                 bestNodeId = node.id;
                 bestHandleId = targetHandleId;
                 bestAnchorRatio = targetAnchorRatio;
-                bestPriority = 1;
+                bestPriority = priority;
             }
         });
     return { nodeId: bestNodeId, handleId: bestHandleId, anchorRatio: bestAnchorRatio, isNearNode };
@@ -302,7 +309,9 @@ export function useCanvasConnectionController({
     const openConnectionCreateMenu = useCallback((request: PendingConnectionCreate) => {
         const anchor = nodesRef.current.find(node => node.id === request.connection.nodeId);
         if (!anchor) return;
-        const pending = { ...request, anchorType: anchor.type };
+        const inputs = request.batchSourceNodeIds?.length ? request.batchSourceNodeIds : [anchor.id];
+        const pending = { ...request, anchorType: anchor.type, imageInputs: request.connection.handleType === "source" &&
+            inputs.every(id => nodesRef.current.some(n => n.id === id && n.type === CanvasNodeType.Image)) };
         pendingConnectionCreateRef.current = pending;
         setPendingConnectionCreate(pending);
     }, [nodesRef]);
@@ -376,7 +385,7 @@ export function useCanvasConnectionController({
     }, [pageUi, projectId, config, connectionsRef, message, nodesRef, setConnections, setNodes]);
 
     const createConnectedNode = useCallback(async (type: ConnectionCreateNodeType, pending: PendingConnectionCreate) => {
-        const nodeType = type;
+        const nodeType = type === "layers" || type === "results" ? CanvasNodeType.Image : type;
         const batchSourceNodeIds = pending.batchSourceNodeIds?.length ? Array.from(new Set(pending.batchSourceNodeIds)) : [];
         const batchSourceNodes = batchSourceNodeIds
             .map((nodeId) => nodesRef.current.find((node) => node.id === nodeId))
@@ -424,7 +433,12 @@ export function useCanvasConnectionController({
             : batchSourceNodeIds.length
               ? pending.position
               : connectedNodeCenterFromEdgeDrop(pending.position, spec, pending.connection.handleType);
-        const newNode = createCanvasNode(nodeType, position, metadata, starterSize);
+        const workspace = type === "layers" || type === "results" ? type : undefined;
+        const newNode = createCanvasNode(nodeType, position, workspace
+            ? { imageWorkspace: workspace, nodeRole: "result", resultOrigin: "derived", manualSize: true }
+            : metadata, starterSize);
+        if (workspace) newNode.title = workspace === "layers" ? "图层画板" : "结果集";
+        newNode.position = findAvailableGenerationGroupPosition(nodesRef.current, newNode.position, newNode);
         if (storyboardRow) newNode.title = `镜头 ${storyboardRow.shotNumber} · 视频`;
         if (batchSourceNodeIds.length && nodeType === CanvasNodeType.Drawing) {
             message.error("批量连接暂不支持创建绘图，请先连接到普通节点");
@@ -525,7 +539,7 @@ export function useCanvasConnectionController({
     }, [closeConnectionCreateMenu, config, connectionsRef, defaultDrawingEngine, message, nodesRef, onConnectedNodeCreated, projectId, setConnecting, setConnections, setDrawingNodeId, setNodes]);
 
     const getConnectionCreateDisabledReason = useCallback((type: ConnectionCreateNodeType, pending: PendingConnectionCreate) => {
-        const nodeType = type;
+        const nodeType = type === "layers" || type === "results" ? CanvasNodeType.Image : type;
         if (pending.batchSourceNodeIds?.length) {
             if (nodeType === CanvasNodeType.Drawing || nodeType === CanvasNodeType.Config) return "批量连接暂不支持此节点类型";
             if (nodeType === CanvasNodeType.Previs && nodesRef.current.some(node => node.type === CanvasNodeType.Previs && pending.batchSourceNodeIds!.includes(node.id))) {

@@ -141,7 +141,7 @@ async function readCanvasData<T>(url: string, subject: string, signal?: AbortSig
     for (let attempt = 0; ; attempt++) {
         signal?.throwIfAborted();
         try {
-            const result = await http.get<T>(url, { timeout: 8_000, signal });
+            const result = await http.get<T>(url, { timeout: attempt ? 20_000 : 12_000, signal });
             signal?.throwIfAborted();
             return result;
         } catch (error) {

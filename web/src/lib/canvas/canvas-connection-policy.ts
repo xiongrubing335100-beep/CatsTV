@@ -67,6 +67,7 @@ export function canvasConnectionError(config: AiConfig, nodes: CanvasNodeData[],
         return isCanvasMediaNode(target) ? "该素材卡片不支持接收上游输入，请从右侧加号继续生成" : "当前节点不支持接收连线输入";
     }
     const sourceNode = nodes.find((node) => node.id === candidate.fromNodeId);
+    if (target.metadata?.imageWorkspace || target.metadata?.inpaint) return sourceNode?.type === CanvasNodeType.Image ? "" : "请连接图片节点";
     if (sourceNode?.type === CanvasNodeType.Upscale && target.type !== CanvasNodeType.Image && target.type !== CanvasNodeType.Video) return "超分节点右侧只连接图片或视频结果节点";
     const acceptedInputKinds = getNodeAcceptedInputKinds(target.type);
     if (acceptedInputKinds.length) {

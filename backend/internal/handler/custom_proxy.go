@@ -78,7 +78,11 @@ func proxyCustomRelayRequestWithService(c *gin.Context, policy app.RuntimeReques
 	if apiFormat == "" {
 		apiFormat = "openai"
 	}
-	if err := authorizeCustomRelay(c.Request.Method, target, apiFormat, c.GetHeader("Content-Type")); err != nil {
+	authorize := authorizeCustomRelay
+	if c.GetHeader("X-Canvas-Video-Tool") == "upscale" {
+		authorize = authorizeVideoHD
+	}
+	if err := authorize(c.Request.Method, target, apiFormat, c.GetHeader("Content-Type")); err != nil {
 		fail(c, http.StatusForbidden, err)
 		return
 	}

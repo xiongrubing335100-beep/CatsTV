@@ -1,3 +1,4 @@
+import { AnalysisStoryboard } from "@/mai/components/nodes/AnalysisStoryboard";
 import { Dropdown, type MenuProps } from "antd";
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ChevronDown, Expand, Film, Grid3X3, Image as ImageIcon, ListTree, Merge, MoreHorizontal, Plus, RefreshCw, Square, Table2, Trash2, Upload, Video } from "lucide-react";
@@ -52,6 +53,9 @@ export type ScriptNodeProps = {
     onRetryBatchItem: (batchId: string, itemId: string) => void;
     onStopBatch: (batchId: string) => void;
     onAddRow: () => void;
+    onReplaceRows?: (rows: StoryboardRow[]) => void;
+    onUploadImage?: (id: string, file: File) => void;
+    onSendVideo?: (id: string) => void;
     onRemoveRow: (rowId: string) => void;
     onUpdateRow: (rowId: string, patch: Partial<StoryboardRow>) => void;
     onPromptChange: (prompt: string) => void;
@@ -65,6 +69,12 @@ export type ScriptNodeProps = {
 };
 
 export function CanvasScriptNodeContent(props: ScriptNodeProps) {
+    if (props.node.metadata?.storyboard?.fromAnalysisId && props.onReplaceRows && !props.readOnly)
+        return <AnalysisStoryboard {...props} onReplaceRows={props.onReplaceRows} />;
+    return <ScriptSheet {...props} />;
+}
+
+function ScriptSheet(props: ScriptNodeProps) {
     const {
         node, nodes, batch, pipeline, onOpen, onCreateImageNodes, onCreateVideoNodes,
         onGenerateImages, onGenerateVideos, onVideoInputModeChange, onMergeVideos, onCreateActionBoards,

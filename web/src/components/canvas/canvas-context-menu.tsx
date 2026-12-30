@@ -14,6 +14,7 @@ import {
     Info,
     Layers3,
     LayoutTemplate,
+    Film, Lock, Unlock, Toolbox, RotateCcw,
     Maximize2,
     Music2,
     PanelTop,
@@ -42,7 +43,17 @@ type CanvasAssetCategory = NonNullable<NonNullable<CanvasNodeData["metadata"]>["
 
 const assetCategoryOptions: Array<{ value: CanvasAssetCategory; label: string }> = ASSET_CATEGORY_OPTIONS;
 
+export type VideoContextActions = {
+    freeResize: () => void;
+    lock: () => void;
+    openTools?: () => void;
+    finalVideo?: (size: "720p" | "1080p") => void;
+    editPrompt?: () => void;
+    retry?: () => void;
+};
+
 type CanvasNodeContextMenuProps = {
+    videoActions?: VideoContextActions;
     menu: ContextMenuState;
     node?: CanvasNodeData | null;
     workspaceMode?: CanvasWorkspaceMode;
@@ -112,6 +123,7 @@ export function CanvasNodeContextMenu({
     onSaveAsset,
     onViewMedia,
     onNodeInfo,
+    videoActions,
     onEditText,
     onEditTextPrompt,
     onOpenDrawing,
@@ -324,6 +336,16 @@ export function CanvasNodeContextMenu({
                                 ) : (
                                     <>
                                         <MenuButton icon={<Maximize2 />} label="全景预览" disabled={!canOpenPreview} onClick={() => runAction(onViewMedia)} />
+                                        {videoActions && <>
+                                            {onNodeInfo && <MenuButton icon={<Info />} label="生成信息与节点标签" onClick={() => runAction(onNodeInfo)} />}
+                                            {videoActions.editPrompt && <MenuButton icon={<Pencil />} label="编辑生成提示词" onClick={() => runAction(videoActions.editPrompt!)} />}
+                                            {videoActions.retry && <MenuButton icon={<RotateCcw />} label="重试" onClick={() => runAction(videoActions.retry!)} />}
+                                            {videoActions.finalVideo && (["720p","1080p"] as const).map(size => <MenuButton key={size} icon={<Film />} label={`转成片 ${size}`} onClick={() => runAction(() => videoActions.finalVideo?.(size))} />)}
+                                            {videoActions.openTools && <MenuButton icon={<Toolbox />} label="在工具中打开" onClick={() => runAction(videoActions.openTools!)} />}
+                                            <MenuButton icon={<FolderPlus />} label="保存到我的素材" disabled={!canSaveAsset} onClick={() => runAction(onSaveAsset)} />
+                                            <MenuButton icon={node?.metadata?.freeResize ? <Lock/> : <Unlock/>} label={node?.metadata?.freeResize ? "锁定宽高比" : "解除宽高比锁定"} disabled={!!node?.metadata?.locked} onClick={() => runAction(videoActions.freeResize)}/>
+                                            <MenuButton icon={node?.metadata?.locked ? <Unlock/> : <Lock/>} label={node?.metadata?.locked ? "解锁尺寸和位置" : "锁定尺寸和位置"} onClick={() => runAction(videoActions.lock)}/>
+                                        </>}
                                         {onExtractAudioNode ? (
                                             <MenuButton
                                                 icon={<Music2 />}

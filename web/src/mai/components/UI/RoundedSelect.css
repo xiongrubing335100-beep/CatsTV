@@ -1,0 +1,6 @@
+:is(.mai-node-tool, [data-mai-ui]) :where(.rounded-select) { display: inline-flex; align-items: center; vertical-align: middle; min-width: 0; border: 1px solid #8884; padding: 6px 8px; }
+:is(.mai-node-tool, [data-mai-ui]) .rounded-select { border-radius: 8px; }
+:is(.mai-node-tool, [data-mai-ui]) .rounded-select > [data-model-select-area] { flex: 1; width: 100%; min-width: 0; }
+:is(.mai-node-tool, [data-mai-ui]) .rounded-select .rounded-select-button { width: 100%; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; box-shadow: none; }
+:is(.mai-node-tool, [data-mai-ui]) .rounded-select .rounded-select-button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 4px; }
+:is(.mai-node-tool, [data-mai-ui]) .rounded-select-menu > button > span { white-space: normal; overflow-wrap: anywhere; }

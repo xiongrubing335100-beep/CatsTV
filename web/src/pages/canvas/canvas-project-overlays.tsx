@@ -1,4 +1,11 @@
-import { lazy, Suspense, useEffect } from "react";
+import type { ImageAction } from "@/mai/ImageTools";
+import type { CanvasNodeData } from "@/types/canvas";
+import { hasEditableVideo, type VideoEditor, videoSourceIdentity } from "@/mai/video/videoActions";
+const VideoTools = lazy(() => import("@/mai/video/VideoTools"));
+const ImageTools = lazy(() => import("@/mai/ImageTools"));
+import { useState, lazy, Suspense, useEffect } from "react";
+import { App } from "antd";
+import { generationErrorMessage } from "@/lib/generation-error";
 import { ArrowLeftRight } from "lucide-react";
 
 import { localAssetToInsertPayload } from "@/lib/canvas/asset-insert-payload";
@@ -130,6 +137,22 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
     const candidate = target ? nodes.find(item => item.id === target) : undefined;
     const toolbarNode = candidate && [CanvasNodeType.Image, CanvasNodeType.Video, CanvasNodeType.Audio, CanvasNodeType.Text, CanvasNodeType.Sequence].some(type => type === candidate.type)
         ? candidate : selectedToolbarNode;
+    const { message } = App.useApp();
+    const [videoTool, setVideoTool] = useState<{projectId:string;node:CanvasNodeData;action:VideoEditor}>();
+    const openVideoEditor = async (node:CanvasNodeData, action:VideoEditor) => {
+        if(action !== "视频拆解" && action !== "逐帧拉片") return setVideoTool({projectId,node,action});
+        const existing=nodes.find(n=>n.metadata?.analysisPanel?.source===node.id && n.metadata.analysisPanel.action===action && n.metadata.analysisPanel.identity===videoSourceIdentity(node));
+        try {
+            const panels=existing?[existing]:await mediaTools.saveVideoResults(node,[{kind:"text",name:action,analysisPanel:action,file:new File([action],"panel.txt")}],new AbortController().signal);
+            if(panels.length) viewportController.focusNodesInView([node,...panels],1);
+        } catch(e) {message.error(generationErrorMessage(e))}
+    };
+    const videoSource = videoTool && !readOnly && videoTool.projectId === projectId ? nodes.find(n => n.id === videoTool.node.id) : undefined;
+    const videoOpen = videoTool && hasEditableVideo(videoSource) && videoSourceIdentity(videoSource) === videoSourceIdentity(videoTool.node);
+    useEffect(() => {
+        if (videoTool && !videoOpen) setVideoTool(undefined);
+    }, [videoTool,videoOpen]);
+    const [imageTool, setImageTool] = useState<{node:CanvasNodeData; action:ImageAction}>();
     const openSelectedMediaInTools = useCanvasToolsLaunch(projectId, toolbarNode);
     const {
         beginBatchConnectionMode,
@@ -185,6 +208,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
     } = mediaTools;
     const { renderCanvasNodePanel, retryCanvasNode } = actions;
     const { recoverImageEdits } = mediaTools;
+    const analysisSource = pendingConnectionCreate && nodes.find(n=>n.id===pendingConnectionCreate.connection.nodeId);
     const canRecover = !readOnly && !!nodes.length && currentProject?.id === projectId;
     useEffect(() => {
         if (canRecover) void recoverImageEdits();
@@ -242,7 +266,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                 />
             ) : null}
 
-            {dialogNode &&
+            {dialogNode && !imageTool && !videoOpen &&
             !usesInlineMediaEditor(dialogNode) &&
             !maskEditNodeId &&
             !isCanvasImageSourceNode(dialogNode) &&
@@ -274,6 +298,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
             {pendingConnectionCreate ? (
                 <CanvasConnectionCreateMenu
                     pending={pendingConnectionCreate}
+                    onVideoAnalysis={!readOnly && hasEditableVideo(analysisSource) ? action=>void openVideoEditor(analysisSource,action):undefined}
                     viewport={viewport}
                     viewportSize={size}
                     containerRef={containerRef}
@@ -318,7 +343,43 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                 />
             ) : null}
 
+            {imageTool && !readOnly && <Suspense fallback={null}>
+                <ImageTools {...imageTool} startCrop={mediaTools.startCrop} sources={canvasImageNodes} key={imageTool.node.id + imageTool.action} containerRef={containerRef} viewportRef={viewportState.viewportRef} changeViewport={handleViewportChange} close={() => setImageTool(undefined)} save={mediaTools.saveAnnotatedImageNode}
+                    upscale={async (node, settings) => {
+                        const processor = createUpscaleProcessingNode(node, settings);
+                        if (!processor) return;
+                        setImageTool(undefined);
+                        await new Promise(requestAnimationFrame);
+                        await mediaSelection.startUpscaleBatch(processor).catch(error => message.error(generationErrorMessage(error)));
+                    }}
+                    run={mediaTools.runImageEdit} draft={mediaTools.createImageToolDraft} />
+            </Suspense>}
+            {videoOpen && videoTool && <Suspense fallback={null}>
+                <VideoTools key={videoTool.node.id + videoTool.action} {...videoTool}
+                    containerRef={containerRef} viewportRef={viewportState.viewportRef} changeViewport={handleViewportChange}
+                    previousAnalysis={nodes.slice().reverse().find(n=>n.metadata?.shotAnalysis?.source===videoTool.node.id && n.metadata.shotAnalysis.identity===videoSourceIdentity(videoTool.node))?.metadata?.shotAnalysis?.result}
+                    askAboutResult={askSelectedNodes}
+                    createImageDraft={async (source,prompt)=>{
+                        await mediaTools.saveVideoResults(source,[{kind:"draft",name:"分镜生图",file:new File([prompt],"prompt.txt")}],new AbortController().signal);
+                    }}
+                    close={() => setVideoTool(undefined)} nativeDepth={mediaTools.depthCaptureNode}
+                    save={async (source, outputs, signal) => {
+                        const results = await mediaTools.saveVideoResults(source, outputs, signal);
+                        if (!signal.aborted && results.length && !["逐帧拉片","视频拆解"].includes(videoTool.action)) viewportController.focusNodesInView([source, ...results], 1);
+                    }}
+                    upscale={async (node, settings) => {
+                        const processor = createUpscaleProcessingNode(node, settings);
+                        if (!processor) return;
+                        setVideoTool(undefined);
+                        await new Promise(requestAnimationFrame);
+                        await mediaSelection.startUpscaleBatch(processor).catch(error => message.error(generationErrorMessage(error)));
+                    }} />
+            </Suspense>}
             <CanvasNodeToolbar
+                onVideoTool={readOnly ? undefined : (node,action) => {
+                    if (hasEditableVideo(node)) void openVideoEditor(node,action);
+                }}
+                onImageBranch={readOnly ? undefined : (node,action) => setImageTool({node,action})}
                 onEditImage={readOnly ? undefined : async (node, request, progress) => {
                     const results = await mediaTools.runImageEdit(node, request, progress);
                     if (results.length) viewportController.focusNodesInView([node, ...results], viewport.k);
@@ -326,7 +387,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                 }}
                 removeHistory={readOnly ? undefined : nodeEditor.removeNodeHistoryImage}
                 onSaveImage={readOnly ? undefined : mediaTools.saveAnnotatedImageNode}
-                node={(!showHoverTools && toolbarNode && !selectedNodeIds.has(toolbarNode.id)) || isCanvasNodeMoving || nodeImageSettingsOpen || annotationNodeId || maskEditNodeId || emotionNodeId || angleNodeId || (dialogNode && !isCanvasMediaResultNode(dialogNode)) || textEditorNodeId ? null : toolbarNode}
+                node={videoOpen || imageTool || (!showHoverTools && toolbarNode && !selectedNodeIds.has(toolbarNode.id)) || isCanvasNodeMoving || nodeImageSettingsOpen || annotationNodeId || maskEditNodeId || emotionNodeId || angleNodeId || (dialogNode && !isCanvasMediaResultNode(dialogNode)) || textEditorNodeId ? null : toolbarNode}
                 workspaceMode={workspaceMode}
                 viewport={viewport}
                 containerRef={containerRef}

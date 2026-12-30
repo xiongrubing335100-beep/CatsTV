@@ -1,4 +1,8 @@
-import { useState, type ReactNode, type RefObject } from "react";
+import { BatchDials } from "@/mai/components/Canvas/BatchDials";
+import { useCanvasToolsLaunch } from "./use-canvas-tools-launch";
+import { hasEditableVideo } from "@/mai/video/videoActions";
+import { canvasNodeFailureView } from "@/lib/canvas/canvas-node-failure-view";
+import { useState, useRef, type ReactNode, type RefObject } from "react";
 
 import { CanvasActiveTaskPanel } from "@/components/canvas/canvas-active-task-panel";
 import { CanvasFileDropOverlay } from "@/components/canvas/canvas-file-drop-overlay";
@@ -262,6 +266,11 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
         retryCanvasNode,
         viewCanvasNodeImage,
     } = actions;
+    const videoTarget = !readOnly && hasEditableVideo(contextMenuNode) ? contextMenuNode : null;
+    // Resolving an asset for the tool workspace can outlive the menu click.
+    const lastVideo = useRef<typeof videoTarget>(null);
+    if (contextMenu) lastVideo.current = videoTarget;
+    const openVideoTools = useCanvasToolsLaunch(projectId, lastVideo.current);
     const pickTargetId = useCanvasPickConnectStore((state) => state.pickConnectTargetNodeId);
     const inlinePrompt = !readOnly && !versions.preview && !maskEditNodeId && !selectionBox
         && dialogNode && usesInlineMediaEditor(dialogNode)
@@ -365,7 +374,12 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                                     mentionReferencesByNodeId={mentionReferencesByNodeId}
                                     mediaEffectsDisabledNodeId={emotionNodeId}
                                     selectedNodeBounds={selectedNodeBounds}
-                                    batchSourceNodeIds={batchSourceNodeIds}
+                                    batchDials={!readOnly && selectedNodeBounds && batchSourceNodeIds.length >= 2 ? (
+                                        <BatchDials key={projectId} ids={batchSourceNodeIds} bounds={selectedNodeBounds}
+                                            scale={viewport.k} screenToCanvas={screenToCanvas} nodes={nodes} visible={visibleNodes}
+                                            config={effectiveConfig} connections={document.connections} setConnections={document.setConnections}
+                                            startForward={startBatchConnection} />
+                                    ) : null}
                                     batchConnectionPreview={batchConnectionPreview}
                                     selectionBoundsElementRef={selectionBoundsElementRef}
                                     renderCanvasNodeContent={renderCanvasNodeContent}
@@ -396,7 +410,6 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                                     onReplaceMedia={replaceCanvasNodeMedia}
                                     onOpenTextEditor={openTextNodeEditor}
                                     onOpenDrawing={openDrawingNode}
-                                    onStartBatchConnection={startBatchConnection}
                                     imageCropNodeId={cropNodeId}
                                     onCancelImageCrop={cancelImageCrop}
                                     onConfirmImageCrop={cropImageNode}
@@ -520,6 +533,18 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
             </CanvasNodeGraphContext.Provider>
             </CanvasNodeActionContext.Provider>
             <CanvasProjectContextMenu
+                videoActions={videoTarget ? {
+                    freeResize: () => nodeEditor.toggleNodeFreeResize(videoTarget.id),
+                    lock: () => nodeOperations.toggleNodeLocked(videoTarget.id),
+                    openTools: openVideoTools,
+                    retry: videoTarget.metadata?.status === "error" && !canvasNodeFailureView(videoTarget).regenerateBlocked ? () => retryCanvasNode(videoTarget) : undefined,
+                    finalVideo: videoTarget.metadata?.draft === "true" && videoTarget.metadata.taskProviderRequestId?.trim()
+                        ? size => generation.generateFinalVideoFromDraftNode(videoTarget,size) : undefined,
+                    editPrompt: videoTarget.metadata?.externalCreation && !videoTarget.metadata.locked ? () => {
+                        if (canvasNodeActions.canEditGenerationInput?.(videoTarget)) canvasNodeActions.editGenerationInput?.(videoTarget);
+                        else pageUi.getState().setDialogNodeId(videoTarget.id);
+                    } : undefined,
+                } : undefined}
                 menu={contextMenu}
                 node={contextMenuNode}
                 workspaceMode={workspaceMode}
